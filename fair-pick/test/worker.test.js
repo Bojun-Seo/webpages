@@ -343,6 +343,101 @@ test('a date poll that asks for research says only whether it may go, not who sa
   assert.equal(choice.poll.research, null);
 });
 
+// What RESEARCH keeps in `env`: the records by ID, and the IDs whose
+// records were taken back.
+function researchIn(env) {
+  const data = env.POLLS.objects.get('~research')?.storage.data || new Map();
+  const under = (prefix) => new Map([...data].filter(([name]) => name.startsWith(prefix))
+    .map(([name, entry]) => [name.slice(prefix.length), entry]));
+  return { records: under('d:'), withdrawn: under('w:') };
+}
+
+async function voteIn(call, token, name, grades) {
+  const res = await call('PUT', '/polls/team-dinner/ballot', { token, body: { name, grades, research: RESEARCH_IN } });
+  assert.equal(res.status, 200, JSON.stringify(res.body));
+}
+
+test('a poll that asks for research keeps its own record of its ballots when it closes', async () => {
+  const { call, env, token, adminKey, poll } = await made({ research: true });
+  assert.equal(poll.serverRecord, true);
+  await voteIn(call, token, '김민수', [2, 1, 0]);
+  await voteIn(call, token, '이영희', [0, 2, 2]);
+  assert.equal(researchIn(env).records.size, 0);
+
+  // Anyone with the PIN closes it; the poll builds the record, and a member
+  // is not told under which ID.
+  const closed = await call('POST', '/polls/team-dinner/close', { token });
+  assert.equal(closed.body.poll.donation, undefined);
+  const { records } = researchIn(env);
+  assert.equal(records.size, 1);
+  const [[id, kept]] = records;
+  assert.equal(kept.source, 'server');
+  assert.equal(kept.month, '2026-11');
+  assert.deepEqual(kept.record, RECORD);
+
+  // Its maker sees what is kept under which ID, with the key that takes it back.
+  const seen = (await call('GET', '/polls/team-dinner', { token, admin: adminKey })).body.poll.donation;
+  assert.deepEqual(seen, { id, key: seen.key, record: RECORD, withdrawn: false });
+  // Nobody sends a record in its place, its maker's key or not.
+  const forged = { ...RECORD, answers: [[2, 2, 2], [2, 2, 2]] };
+  assert.equal((await call('POST', '/donations', { body: { id, key: seen.key, record: forged } })).status, 409);
+  assert.deepEqual(researchIn(env).records.get(id).record, RECORD);
+
+  // Reopened, it takes the record back until it closes again, under the same ID.
+  await call('POST', '/polls/team-dinner/reopen', { token, admin: adminKey });
+  assert.equal(researchIn(env).records.size, 0);
+  await voteIn(call, token, '박지훈', [2, 2, 2]);
+  await call('POST', '/polls/team-dinner/close', { token });
+  assert.deepEqual(researchIn(env).records.get(id).record.answers, [[0, 2, 2], [2, 1, 0], [2, 2, 2]]);
+
+  // Taken back with its key, it is never kept again, and the maker is told.
+  assert.equal((await call('DELETE', `/donations/${id}`, { donationKey: seen.key })).status, 200);
+  await call('POST', '/polls/team-dinner/reopen', { token, admin: adminKey });
+  await call('POST', '/polls/team-dinner/close', { token });
+  assert.equal(researchIn(env).records.size, 0);
+  assert.ok(researchIn(env).withdrawn.has(id));
+  const after = (await call('GET', '/polls/team-dinner', { token, admin: adminKey })).body.poll.donation;
+  assert.deepEqual(after, { id, key: seen.key, record: null, withdrawn: true });
+  assert.equal((await call('POST', '/donations', { body: { id, key: seen.key, record: RECORD } })).status, 410);
+});
+
+test('a poll whose deadline passes keeps its record, though nobody opens it again', async () => {
+  const { call, env, clock, token } = await made({ research: true, deadline: '2026-11-25T18:00:00+09:00' });
+  const object = env.POLLS.objects.get('team-dinner');
+  // Its object wakes at the deadline, not when it would expire.
+  assert.equal(await object.storage.getAlarm(), Date.parse('2026-11-25T09:00:00Z'));
+  await voteIn(call, token, '김민수', [2, 1, 0]);
+  await voteIn(call, token, '이영희', [0, 2, 2]);
+  clock.now = Date.parse('2026-11-25T09:00:01Z');
+  await object.poll.alarm();
+  assert.equal((await object.storage.get('poll')).closedAt, '2026-11-25T09:00:00.000Z');
+  const [kept] = researchIn(env).records.values();
+  assert.equal(kept.source, 'server');
+  assert.deepEqual(kept.record, RECORD);
+  assert.equal(await object.storage.getAlarm(), clock.now + KEEP);
+});
+
+test('a poll keeps no record when too few voted, or when it was made before polls kept their own', async () => {
+  const few = await made({ research: true });
+  await voteIn(few.call, few.token, '김민수', [2, 1, 0]);
+  await few.call('POST', '/polls/team-dinner/close', { token: few.token });
+  assert.equal(researchIn(few.env).records.size, 0);
+
+  // A poll made before has its maker's device send the record.
+  const old = await made({ research: true });
+  const object = old.env.POLLS.objects.get('team-dinner');
+  const stored = await object.storage.get('poll');
+  delete stored.serverRecord;
+  await object.storage.put('poll', stored);
+  await voteIn(old.call, old.token, '김민수', [2, 1, 0]);
+  await voteIn(old.call, old.token, '이영희', [0, 2, 2]);
+  const closed = await old.call('POST', '/polls/team-dinner/close', { token: old.token, admin: old.adminKey });
+  assert.equal(closed.body.poll.research, 'ok');
+  assert.equal(closed.body.poll.serverRecord, undefined);
+  assert.equal(closed.body.poll.donation, undefined);
+  assert.equal(researchIn(old.env).records.size, 0);
+});
+
 test('a record is kept once under its ID, replaced with its key, and taken back with it', async () => {
   const { call } = setup();
   const sent = await call('POST', '/donations', { body: { id: ID, key: KEY, record: RECORD } });
@@ -390,7 +485,9 @@ test('only the research token reads the records, a page at a time, without their
   const first = await call('GET', '/donations', { token: 'research-token-0123456789' });
   assert.equal(first.status, 200);
   assert.equal(first.body.donations.length, EXPORT_PAGE);
-  assert.deepEqual(first.body.donations[0], { id: 'donation-0000-0123456789', month: '2026-11', record: RECORD });
+  assert.deepEqual(first.body.donations[0], {
+    id: 'donation-0000-0123456789', month: '2026-11', source: 'device', record: RECORD,
+  });
   const rest = await call('GET', `/donations?after=${first.body.next}`, { token: 'research-token-0123456789' });
   assert.equal(rest.body.donations.length, 2);
   assert.equal(rest.body.next, null);

@@ -542,6 +542,23 @@ const checks = {
     if (!absent.includes('못감')) problems.push(`fair-pick: the day picked names no one absent: "${absent}"`);
     if (!(await page.textContent('#results')).includes('점검')) problems.push('fair-pick: the closed poll does not name the voters');
 
+    // The API kept the closed poll's record for research itself, without
+    // names, which its maker sees and takes back from the page.
+    const kept = () => [...(serverEnv.POLLS.objects.get('~research')?.storage.data || [])]
+      .filter(([name]) => name.startsWith('d:')).map(([, entry]) => entry);
+    const [record] = kept();
+    if (kept().length !== 1 || record.source !== 'server' || record.record.answers.length !== 2
+      || /점검|못감|smoke/.test(JSON.stringify(record.record))) {
+      problems.push(`fair-pick: the API kept ${JSON.stringify(kept())} for research`);
+    }
+    const status = await page.textContent('#research-status').catch(() => '');
+    if (!/보냈어요/.test(status)) problems.push(`fair-pick: the maker is told "${status}" of the record the API kept`);
+    else {
+      await page.click('#research-status button');
+      await page.waitForFunction(() => /지웠어요/.test(document.getElementById('research-status').textContent));
+      if (kept().length !== 0) problems.push('fair-pick: the record the API kept stays once its maker takes it back');
+    }
+
     // A wrong PIN is turned away with the tries left.
     await page.click('#view-poll .eyebrow a');
     await page.fill('#enter-id', 'smoke-check');

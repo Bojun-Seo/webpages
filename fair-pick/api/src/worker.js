@@ -15,7 +15,7 @@
 //
 //   POST   /donations                  { id, key, record } → 201 or 200 { kept: true }
 //   DELETE /donations/:id              → { deleted: true }
-//   GET    /donations?after=:id        → { donations: [{ id, month, record }], next }
+//   GET    /donations?after=:id        → { donations: [{ id, month, source, record }], next }
 //
 // Every call but the first two carries the poll's token, which the PIN
 // unlocks, as `Authorization: Bearer`, and that is all closing the poll or
@@ -28,11 +28,15 @@
 // { error, message }, the message in Korean for the page to show.
 //
 // A record for research is what a closed date poll gives when its maker
-// asked and every voter went along (common/site/research.js): its maker's
-// phone sends it under a random ID and key, and may send it again or take
-// it back (`X-Donation-Key`) with that key. Only whoever holds the
-// RESEARCH_TOKEN secret reads the records, as `Authorization: Bearer`;
-// without the secret nobody does.
+// asked and every voter went along (common/site/research.js). A poll kept
+// here builds it itself the moment it closes, under an ID and key it
+// draws, which the poll's answers to its maker carry as `donation`; a poll
+// kept in links, which no server sees, has its maker's phone send it under
+// a random ID and key of its own, and may send it again. Either way the
+// key takes it back for good (`X-Donation-Key`). Only whoever holds the
+// RESEARCH_TOKEN secret reads the records, as `Authorization: Bearer`,
+// each with where it came from, `server` or `device`; without the secret
+// nobody does.
 //
 // poll.js keeps each poll and decides who may do what; this module routes
 // a call to its poll and answers browsers on the page's site.
@@ -109,9 +113,10 @@ function decode(part) {
   }
 }
 
-// The records for research: sent by a poll's maker's phone, at most as
-// many an hour from one address as polls; taken back with their key; and
-// read with the RESEARCH_TOKEN secret.
+// The records for research: sent by the phone of the maker of a poll in
+// links, at most as many an hour from one address as polls; taken back
+// with their key, also those a poll kept here built; and read with the
+// RESEARCH_TOKEN secret.
 async function donations(request, env, parts) {
   const { method } = request;
   if (parts.length === 1 && method === 'GET') {

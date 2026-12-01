@@ -16,8 +16,9 @@ for each poll ([`api/`](api/)), keeps the polls, so the group ID and the PIN ope
 phone. Without the API the page needs nothing else: each poll travels in its links, sealed with
 the group ID and the PIN, and the votes add up as the links go round a group chat. The same Worker
 also keeps what every date poll gives to research once it closes, its maker and voters told
-before: the answers without names ([research donations](#research-donations)), which it can
-keep on its own while the polls stay in links. What the page and the API
+before: the answers without names ([research donations](#research-donations)). It builds that
+record itself from the ballots it keeps, so that only a poll that really closed gives one, and
+while the polls stay in links it keeps what their makers' devices send. What the page and the API
 both use, the voting rule, what a poll may hold, what it gives to research and the calendar, is in
 [`common/`](../common/).
 
@@ -78,8 +79,9 @@ live](#where-the-polls-live) changes how a poll gets from one phone to another.
    where the device knows it, the PIN, or hands it to the phone's share sheet.
 7. **Research.** Where the page has somewhere to send them, every date poll's answers go to
    research once it closes. The form tells the maker so, and every voter reads it above their
-   answers, with that whoever does not want it need not vote; once the poll closes, the maker's
-   device sends the answers without names, or says why it does not. The page's foot says it too,
+   answers, with that whoever does not want it need not vote; once the poll closes, the API keeps
+   the answers without names, or in links the maker's device sends them, and the maker's device
+   says what went, or why nothing did. The page's foot says it too,
    on home and on date polls; a place poll, which gives nothing, and the form while it makes one
    leave it out. [Research donations](#research-donations) says what goes and who sees it.
 
@@ -254,8 +256,9 @@ record once it closes, its maker and every voter told before, and nothing that n
 - **What goes.** A record of the closed poll ([`common/site/research.js`](../common/site/research.js)):
   each voter's ✕ △ ○ for each date, the rows sorted so that the order the voters came in is lost,
   and of each date only its weekday and whether it is a public holiday. The API adds the month it
-  arrived. No name, title, note, date, group ID, PIN, link or address goes, and only date polls
-  give records.
+  arrived, and where it came from: `server` for a record it built itself, `device` for one a
+  maker's device sent. No name, title, note, date, group ID, PIN, link or address goes, and only
+  date polls give records.
 - **Who agrees.** Every date poll the page makes asks the question, and the form tells its maker
   so; a poll made from a page from before, whose maker left it unticked, gives nothing, and it
   cannot be added later. Each voter then reads, above their answers, that the poll's answers go to research and that
@@ -264,14 +267,27 @@ record once it closes, its maker and every voter told before, and nothing that n
   poll out instead, and a ballot that did still keeps it out. Nothing is sent then, when a ballot
   was cast from a page from before the question, or when fewer than two voted. Nobody is told who
   kept it out: each phone shows only whether the poll goes.
-- **Who sends it, and when.** The maker's device, once the poll has closed, with a random ID and
-  key it keeps; again, under the same ID, when a link brings a later ballot. The maker sees what
-  went (보낸 내용 보기) and can take it back with 보낸 기록 지우기, after which it is not sent again;
-  forgetting the poll on that device forgets the key too.
+- **Who sends it, and when.** On the API, the API itself, so that every record marked `server`
+  came from a poll it kept until it closed, ballot by ballot: the moment the poll closes, by hand
+  or at its deadline, even when nobody opens it again, its Durable Object builds the record from
+  the ballots it holds and keeps it under an ID and key it draws for the poll. Reopening the poll
+  takes the record back, since its voters may again take their ballots back, and closing it again
+  keeps it anew under the same ID. Nothing a phone sends can stand in for it. In links, which no
+  server sees, the maker's device sends the record once the poll has closed, with a random ID and
+  key of its own, and again, under the same ID, when a link brings a later ballot; nothing checks
+  that such a record came from a poll that closed. A poll made on the API before the API built
+  records has its maker's device send them as in links.
+- **Taking it back.** The maker's device keeps the record's ID and key, sent with the poll on the
+  API, and shows what went (보낸 내용 보기); 보낸 기록 지우기 takes it back for good, so that it is
+  neither sent nor built again. Forgetting the poll on that device forgets the key too. Deleting
+  the poll leaves its record.
 - **Who reads it.** Only whoever holds the Worker's `RESEARCH_TOKEN` secret, with
   `GET /donations` (below); without the secret nobody can. Records are kept until taken back or
-  deleted by whoever runs the Worker; they do not expire like polls.
-- **Limits.** An address may send at most as many records an hour as it may make polls, twenty.
+  deleted by whoever runs the Worker; they do not expire like polls. The record says nothing of
+  the poll it came from, but a poll on the API keeps its record's ID until the poll is deleted,
+  so whoever runs the Worker could tell the two belong together until then.
+- **Limits.** A device may send at most as many records an hour from one address as it may make
+  polls, twenty; the API's own records are not counted.
 
 To read them, five hundred at a time:
 
@@ -280,8 +296,10 @@ curl -H "Authorization: Bearer $FAIR_PICK_RESEARCH_TOKEN" https://fair-pick.<sub
 curl -H "Authorization: Bearer $FAIR_PICK_RESEARCH_TOKEN" "https://fair-pick.<subdomain>.workers.dev/donations?after=<next>"
 ```
 
-Each answer is `{ donations: [{ id, month, record }], next }`, `next` the ID to go on after, or null
-at the end.
+Each answer is `{ donations: [{ id, month, source, record }], next }`, `next` the ID to go on
+after, or null at the end. Research that has to know each record came from a poll that closed
+takes only those whose `source` is `server`; a record kept before records said where they came
+from reads as `device`.
 
 ## Set up the API
 
@@ -301,8 +319,8 @@ place. [`fair-pick-api.yml`](../.github/workflows/fair-pick-api.yml) deploys it.
 5. Add that address as a repository **variable** (the **Variables** tab), then run **Actions →
    pages → Run workflow**: as `FAIR_PICK_RESEARCH_API` to keep the polls in links and send only
    [research donations](#research-donations) there, or as `FAIR_PICK_API` to keep the polls there
-   too, which sends the records there as well. Polls already in links keep going there
-   ([on the API](#on-the-api)).
+   too, where they build their records themselves. Polls already in links keep going there
+   ([on the API](#on-the-api)), and send theirs to `FAIR_PICK_RESEARCH_API`, else `FAIR_PICK_API`.
 6. To read the records, add a long random repository **secret** `FAIR_PICK_RESEARCH_TOKEN`
    (`openssl rand -hex 32` makes one) and run **Actions → fair-pick api → Run workflow** again;
    each deploy hands it to the Worker as `RESEARCH_TOKEN`.

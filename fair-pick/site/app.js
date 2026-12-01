@@ -798,12 +798,36 @@ function renderDecision() {
 
 // A closed date poll that asked, as every date poll the page makes now
 // does, and whose voters went along by voting once told so, goes to
-// research from its maker's device, without names
-// (../common/research.js): once, again when a link brings a later ballot,
-// and not after the maker takes it back. The page says which, and on the
-// other devices only whether it goes.
+// research without names (../common/research.js). A poll on the API
+// builds its record there the moment it closes (`serverRecord`), from the
+// ballots the API keeps, and tells its maker under which ID and key, which
+// the maker's device keeps to show the record and take it back. A poll in
+// links, which no server sees, and one made on the API before it kept
+// records, have their maker's device send it: once, again when a link
+// brings a later ballot, and not after the maker takes it back. The page
+// says which, and on the other devices only whether it goes.
 
 let sendingResearch = false;
+
+// What the API keeps of a poll's record, as its answers to the maker tell
+// it, kept on this device as a record the device sent would be, so that
+// the maker sees it and takes it back, also once the poll is gone.
+function keepDonation() {
+  const { poll } = state;
+  if (!poll.serverRecord || !poll.donation) return;
+  const { id, key, record, withdrawn } = poll.donation;
+  const had = entryOf(poll.id)?.donation;
+  updateEntry(poll.id, {
+    donation: {
+      id,
+      key,
+      server: true,
+      sent: record ? JSON.stringify(record) : null,
+      // Taken back from this device before the poll closed again and heard of it.
+      withdrawn: withdrawn || Boolean(had?.id === id && had.withdrawn),
+    },
+  });
+}
 
 // The record the poll gives, or null when it gives none yet.
 function researchRecord() {
@@ -816,6 +840,8 @@ function researchRecord() {
 async function syncResearch({ retry = false } = {}) {
   const { poll } = state;
   const entry = entryOf(poll.id);
+  // The API builds the record of a poll that keeps its own.
+  if (poll.serverRecord) return;
   if (!RESEARCH_BASE || !entry?.adminKey || !state.holidaysTried || sendingResearch) return;
   const record = researchRecord();
   const donation = entry.donation || { id: randomId(18), key: randomId(18) };
@@ -842,9 +868,11 @@ async function withdrawResearch(button) {
   const { poll } = state;
   const donation = entryOf(poll.id)?.donation;
   if (!donation?.sent) return;
+  // A record the API built is kept beside the poll, on the API.
+  const base = donation.server ? API_BASE : RESEARCH_BASE;
   await withBusy(button, async () => {
     try {
-      const res = await fetch(`${RESEARCH_BASE}/donations/${encodeURIComponent(donation.id)}`, {
+      const res = await fetch(`${base}/donations/${encodeURIComponent(donation.id)}`, {
         method: 'DELETE', headers: { 'x-donation-key': donation.key },
       });
       if (!res.ok && res.status !== 404) throw new Error(`${res.status}`);
@@ -861,6 +889,7 @@ function renderResearch() {
   const box = $('research-status');
   box.hidden = !RESEARCH_BASE || !poll.research || !poll.closedAt;
   if (box.hidden) return;
+  keepDonation();
   const entry = entryOf(poll.id) || {};
   const donation = entry.donation || {};
   const line = (text) => el('p', null, text);
@@ -868,7 +897,11 @@ function renderResearch() {
   if (poll.research === 'declined') parts = [line('원하지 않은 사람이 있어서 이 투표의 답은 연구용으로 보내지 않아요.')];
   else if (poll.research === 'unasked') parts = [line('연구 안내가 없던 화면에서 한 투표가 있어서, 이 투표의 답은 연구용으로 보내지 않아요.')];
   else if (poll.research === 'few') parts = [line('투표한 사람이 두 명이 안 되어 연구용으로 보내지 않아요.')];
-  else if (!entry.adminKey) parts = [line('투표를 만든 사람의 기기가 이름을 뺀 답(○ △ ✕)만 연구용으로 보내요.')];
+  else if (!entry.adminKey) {
+    parts = [line(poll.serverRecord
+      ? '이 페이지의 서버가 이름을 뺀 답(○ △ ✕)만 연구용으로 보내요.'
+      : '투표를 만든 사람의 기기가 이름을 뺀 답(○ △ ✕)만 연구용으로 보내요.')];
+  }
   else if (donation.withdrawn) parts = [line('연구용으로 보낸 답을 지웠어요. 이 투표는 다시 보내지 않아요.')];
   else if (donation.sent) {
     parts = [

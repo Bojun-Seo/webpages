@@ -4,6 +4,15 @@
 // polls: GATE counts what each address makes, and RESEARCH keeps the
 // records closed polls give to research (common/site/research.js).
 //
+// A date poll made here that asks for research gives its record itself:
+// the moment it closes, by hand or at its deadline, its object builds the
+// record from the ballots it keeps and hands it to RESEARCH, marked as
+// from the server, so that only a poll that really closed gives one.
+// Reopening the poll takes the record back until it closes again, and
+// its maker's device gets the record's ID and key to show it and take it
+// back. A record a device sends, from a poll kept in links, which no
+// server sees, is marked as from a device.
+//
 // The PIN is kept as a salted hash, and the admin and ballot keys as
 // hashes. Each address may get a poll's PIN wrong five times before it
 // waits ten minutes, and the poll takes fifty wrong PINs an hour from
@@ -16,8 +25,9 @@
 import {
   LIMITS, checkBallot, checkPoll, nameKey, newPinProblem, pinProblem, researchStatus,
 } from '../../../common/site/poll-rules.js';
-import { donationProblem, isToken } from '../../../common/site/research.js';
+import { donationOf, donationProblem, isToken } from '../../../common/site/research.js';
 import { decide, tieKey } from '../../../common/site/social-choice.js';
+import HOLIDAYS from '../../../common/site/holidays.json' with { type: 'json' };
 
 const MINUTE = 60e3;
 const HOUR = 60 * MINUTE;
@@ -95,15 +105,38 @@ export function sameText(a, b) {
 
 const iso = (ms) => new Date(ms).toISOString();
 
+// When a poll's object next has to act: at the deadline of a poll still
+// open, to close it, else when it expires.
+function wakeAt(poll) {
+  const expires = Date.parse(poll.expiresAt);
+  return !poll.closedAt && poll.deadline ? Math.min(Date.parse(poll.deadline), expires) : expires;
+}
+
+// Whether a poll's answers may go to research, and not which voter said what.
+function researchOf(poll, ballots) {
+  return researchStatus(Boolean(poll.research), ballots.map((ballot) => ballot.research));
+}
+
 // What the page may see of a poll and its ballots: no PIN hash and no
 // keys, and until the poll closes who voted but not how, so that nobody
-// votes by what the others did.
-function view(poll, ballots) {
+// votes by what the others did. Whether the API keeps the poll's record
+// for research itself (`serverRecord`) is anyone's to see; the record's
+// ID and key, with what is kept under them, only its maker's (`admin`).
+function view(poll, ballots, admin = false) {
   const { id, kind, title, note, options, createdAt, deadline, closedAt, decision, expiresAt } = poll;
-  // Whether it may go to research, and not which voter said what.
-  const research = researchStatus(Boolean(poll.research), ballots.map((ballot) => ballot.research));
+  const research = researchOf(poll, ballots);
+  const donation = admin && poll.donation && {
+    id: poll.donation.id,
+    key: poll.donation.key,
+    record: poll.donation.record || null,
+    withdrawn: Boolean(poll.donation.withdrawn),
+  };
   return {
-    poll: { id, kind, title, note, options, createdAt, deadline, closedAt, decision, expiresAt, research },
+    poll: {
+      id, kind, title, note, options, createdAt, deadline, closedAt, decision, expiresAt, research,
+      ...(poll.serverRecord && { serverRecord: true }),
+      ...(donation && { donation }),
+    },
     ballots: ballots.map(({ id: ballotId, name, grades, at }) => ({
       id: ballotId, name, at, ...(closedAt && { grades }),
     })),
@@ -142,10 +175,13 @@ function lockedProblem(wait) {
   });
 }
 
-// One poll, or under the name GATE the count of polls each address makes.
+// One poll, or under the name GATE the count of polls each address makes,
+// or under RESEARCH the records polls give to research.
 export class Poll {
   constructor(state, env) {
     this.storage = state.storage;
+    // The bindings, through which a poll reaches RESEARCH.
+    this.env = env;
     // Tests set the clock.
     this.now = env?.clock || Date.now;
     this.queue = Promise.resolve();
@@ -158,13 +194,24 @@ export class Poll {
     return json(status, body);
   }
 
+  // Goes off at an open poll's deadline, which closes it and keeps its
+  // record for research even when nobody opens it again, and when a poll
+  // expires, which deletes it. One that goes off early, as one left from
+  // before may, is set again.
   async alarm() {
     await this.serialize(async () => {
       const poll = await this.storage.get('poll');
       if (!poll) return;
-      const expires = Date.parse(poll.expiresAt);
-      if (expires <= this.now()) await this.storage.deleteAll();
-      else await this.storage.setAlarm(expires);
+      const now = this.now();
+      const ballots = (await this.storage.get('ballots')) || [];
+      if (Date.parse(poll.expiresAt) <= now) {
+        await this.keepRecord(poll, ballots);
+        await this.storage.deleteAll();
+        return;
+      }
+      if (this.settle(poll, ballots, now)) await this.save(poll, ballots, now);
+      await this.keepRecord(poll, ballots);
+      await this.storage.setAlarm(wakeAt(poll));
     });
   }
 
@@ -179,7 +226,45 @@ export class Poll {
   async save(poll, ballots, now) {
     poll.expiresAt = iso(now + KEEP);
     await this.storage.put({ poll, ballots });
-    await this.storage.setAlarm(now + KEEP);
+    await this.storage.setAlarm(wakeAt(poll));
+  }
+
+  // Brings what RESEARCH keeps of this poll in line with it: the record of
+  // its ballots while it is closed, its voters went along and its maker has
+  // not taken it back, else nothing. A poll made before the API kept
+  // records itself has its maker's device send them, and none from here.
+  // What RESEARCH did not take is tried again on the poll's next call.
+  async keepRecord(poll, ballots) {
+    if (!poll.serverRecord) return;
+    const donation = poll.donation || { id: randomKey(18), key: randomKey(18), record: null };
+    const want = poll.closedAt && researchOf(poll, ballots) === 'ok' && !donation.withdrawn
+      ? donationOf({ options: poll.options, ballots }, HOLIDAYS.dates)
+      : null;
+    if (JSON.stringify(want) === JSON.stringify(donation.record || null)) return;
+    const answer = want
+      ? await this.research('record', { id: donation.id, key: donation.key, record: want })
+      : await this.research('unrecord', { id: donation.id });
+    if (answer === 410) Object.assign(donation, { record: null, withdrawn: true });
+    else if (answer >= 200 && answer < 300) donation.record = want;
+    else return;
+    poll.donation = donation;
+    await this.storage.put('poll', poll);
+  }
+
+  // Asks RESEARCH to keep or drop a record, and gives the status it
+  // answered with, or 0 when it could not be reached.
+  async research(action, input) {
+    try {
+      const { POLLS } = this.env;
+      const res = await POLLS.get(POLLS.idFromName(RESEARCH)).fetch(`https://poll/${action}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(input),
+      });
+      return res.status;
+    } catch {
+      return 0;
+    }
   }
 
   decisionOf(poll, ballots) {
@@ -199,8 +284,11 @@ export class Poll {
     if (action === 'gate') return this.gate(input, now);
     if (action === 'create') return this.create(input, now);
     if (action === 'donate') return this.donate(input, now);
-    if (action === 'withdraw') return this.withdraw(input);
+    if (action === 'withdraw') return this.withdraw(input, now);
     if (action === 'donations') return this.donations(input);
+    // From a poll's object, never from the Worker's routes.
+    if (action === 'record') return this.record(input, now);
+    if (action === 'unrecord') return this.unrecord(input);
     const poll = await this.storage.get('poll');
     if (!poll) return action === 'enter' ? problem(401, 'wrong', WRONG) : SIGNED_OUT;
     if (action === 'enter') return this.enter(poll, input, now);
@@ -210,10 +298,11 @@ export class Poll {
     if (!admin && !sameText(token, poll.memberToken)) return SIGNED_OUT;
     const ballots = (await this.storage.get('ballots')) || [];
     if (this.settle(poll, ballots, now)) await this.save(poll, ballots, now);
+    await this.keepRecord(poll, ballots);
 
     switch (action) {
       case 'get':
-        return { status: 200, body: view(poll, ballots) };
+        return { status: 200, body: view(poll, ballots, admin) };
       case 'vote':
         return this.vote(poll, ballots, input, now, admin);
       case 'unvote':
@@ -225,8 +314,9 @@ export class Poll {
           poll.closedAt = iso(now);
           poll.decision = this.decisionOf(poll, ballots);
           await this.save(poll, ballots, now);
+          await this.keepRecord(poll, ballots);
         }
-        return { status: 200, body: view(poll, ballots) };
+        return { status: 200, body: view(poll, ballots, admin) };
       case 'draw': {
         // The roulette among the options level at the top, which anyone with
         // the PIN may spin: drawn here, once for each set of them, so that
@@ -239,7 +329,7 @@ export class Poll {
           poll.decision = this.decisionOf(poll, ballots);
           await this.save(poll, ballots, now);
         }
-        return { status: 200, body: view(poll, ballots) };
+        return { status: 200, body: view(poll, ballots, admin) };
       }
       case 'reopen':
         if (!admin) return NOT_ADMIN;
@@ -248,8 +338,10 @@ export class Poll {
           poll.decision = null;
           if (poll.deadline && Date.parse(poll.deadline) <= now) poll.deadline = null;
           await this.save(poll, ballots, now);
+          // Its voters may take their ballots back again until it closes.
+          await this.keepRecord(poll, ballots);
         }
-        return { status: 200, body: view(poll, ballots) };
+        return { status: 200, body: view(poll, ballots, admin) };
       case 'delete':
         if (!admin) return NOT_ADMIN;
         await this.storage.deleteAlarm();
@@ -303,6 +395,9 @@ export class Poll {
       adminHash: await sha256(adminKey),
       // What the maker's roulette drew, by the options it was spun among.
       draws: {},
+      // A poll that asks for research gives its record from here
+      // (keepRecord), and its maker's device sends none.
+      ...(checked.poll.research && { serverRecord: true }),
     };
     await this.save(poll, [], now);
     return { status: 201, body: { token: poll.memberToken, adminKey, ...view(poll, []) } };
@@ -326,6 +421,7 @@ export class Poll {
     }
     const ballots = (await this.storage.get('ballots')) || [];
     if (this.settle(poll, ballots, now)) await this.save(poll, ballots, now);
+    await this.keepRecord(poll, ballots);
     return { status: 200, body: { token: poll.memberToken, ...view(poll, ballots) } };
   }
 
@@ -358,7 +454,7 @@ export class Poll {
       ballots.push(mine);
     }
     await this.save(poll, ballots, now);
-    return { status: 200, body: { ballotId: mine.id, ...(ballotKey && { ballotKey }), ...view(poll, ballots) } };
+    return { status: 200, body: { ballotId: mine.id, ...(ballotKey && { ballotKey }), ...view(poll, ballots, admin) } };
   }
 
   async unvote(poll, ballots, { ballotId, auth }, now, admin) {
@@ -369,43 +465,82 @@ export class Poll {
     if (!owner && !admin) return problem(403, 'ballot-key', '내 투표나, 투표를 만든 사람만 지울 수 있어요.');
     ballots.splice(index, 1);
     await this.save(poll, ballots, now);
-    return { status: 200, body: view(poll, ballots) };
+    return { status: 200, body: view(poll, ballots, admin) };
   }
 
-  // A closed poll's record for research, kept under the random ID its
-  // maker's phone sent it under with the hash of its key, and the month it
-  // came: sent again under the same ID and key, it replaces what was kept.
+  // RESEARCH keeps each record under `d:` and its ID, with the hash of its
+  // key, the month it came, and where it came from: `server` for one a
+  // poll's object built from the ballots it keeps, `device` for one a
+  // maker's device sent, which nothing checks came from a poll that closed.
+  // An ID whose record was taken back is kept under `w:`, without the
+  // record, so that nothing is kept under it again.
+
+  // A record a maker's device sends, from a poll kept in links, under a
+  // random ID and key of its own: sent again under the same ID and key, it
+  // replaces what was kept. It never replaces a record built by a poll.
   async donate({ body }, now) {
     const { id, key, record } = body;
     if (!isToken(id) || !isToken(key) || donationProblem(record)) {
       return problem(400, 'invalid', '연구용 기록을 읽지 못했어요.');
     }
+    if (await this.storage.get(`w:${id}`)) return problem(410, 'withdrawn', '지운 연구용 기록이에요.');
+    const name = `d:${id}`;
+    const had = await this.storage.get(name);
+    if (had && (had.source === 'server' || !sameText(await sha256(key), had.keyHash))) {
+      return problem(409, 'taken', '같은 이름의 연구용 기록이 이미 있어요.');
+    }
+    const month = had?.month || iso(now).slice(0, 7);
+    await this.storage.put(name, { keyHash: had?.keyHash || await sha256(key), month, record, source: 'device' });
+    return { status: had ? 200 : 201, body: { kept: true } };
+  }
+
+  // A record a poll's object built when the poll closed, under the ID and
+  // key it drew for it, which replaces what it kept there before; 410 when
+  // its maker has taken it back.
+  async record({ id, key, record }, now) {
+    if (!isToken(id) || !isToken(key) || donationProblem(record)) {
+      return problem(400, 'invalid', '연구용 기록을 읽지 못했어요.');
+    }
+    if (await this.storage.get(`w:${id}`)) return problem(410, 'withdrawn', '지운 연구용 기록이에요.');
     const name = `d:${id}`;
     const had = await this.storage.get(name);
     if (had && !sameText(await sha256(key), had.keyHash)) {
       return problem(409, 'taken', '같은 이름의 연구용 기록이 이미 있어요.');
     }
     const month = had?.month || iso(now).slice(0, 7);
-    await this.storage.put(name, { keyHash: had?.keyHash || await sha256(key), month, record });
+    await this.storage.put(name, { keyHash: had?.keyHash || await sha256(key), month, record, source: 'server' });
     return { status: had ? 200 : 201, body: { kept: true } };
   }
 
-  // Takes back a record, with the key it was sent with.
-  async withdraw({ id, key }) {
+  // Drops the record of a poll that was reopened, until it closes again.
+  async unrecord({ id }) {
+    const name = `d:${id}`;
+    const had = isToken(id) ? await this.storage.get(name) : null;
+    if (had?.source === 'server') await this.storage.delete(name);
+    return { status: 200, body: { kept: false } };
+  }
+
+  // Takes back a record, with the key it was kept under, for good.
+  async withdraw({ id, key }, now) {
     const name = `d:${id}`;
     const had = isToken(id) ? await this.storage.get(name) : null;
     if (!had) return problem(404, 'gone', '이미 지워진 연구용 기록이에요.');
     if (!sameText(await sha256(key || ''), had.keyHash)) return problem(403, 'key', '이 기기에서 보낸 기록이 아니라서 지울 수 없어요.');
     await this.storage.delete(name);
+    await this.storage.put(`w:${id}`, { month: iso(now).slice(0, 7) });
     return { status: 200, body: { deleted: true } };
   }
 
   // The records, EXPORT_PAGE at a time in the order of their IDs, each
-  // without its key's hash; `after` is the ID the last page ended with.
+  // without its key's hash; `after` is the ID the last page ended with. A
+  // record kept before records said where they came from came from a
+  // device.
   async donations({ after }) {
     const start = isToken(after) ? { startAfter: `d:${after}` } : {};
     const found = await this.storage.list({ prefix: 'd:', limit: EXPORT_PAGE + 1, ...start });
-    const records = [...found].map(([name, { month, record }]) => ({ id: name.slice(2), month, record }));
+    const records = [...found].map(([name, { month, record, source = 'device' }]) => ({
+      id: name.slice(2), month, source, record,
+    }));
     const more = records.length > EXPORT_PAGE;
     const page = records.slice(0, EXPORT_PAGE);
     return { status: 200, body: { donations: page, next: more ? page[page.length - 1].id : null } };
