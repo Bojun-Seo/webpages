@@ -458,6 +458,10 @@ const checks = {
 
   async '/fair-pick/?server'(page, { base }) {
     const problems = [];
+    // The foot says what date polls give to research on home and on a date
+    // poll, and nothing of it on a place poll or the form making one.
+    const foot = () => page.isVisible('#research-foot');
+    if (!(await foot())) problems.push('fair-pick: home does not say in its foot what date polls give to research');
 
     // A poll of dates picked on the calendar: every Friday of next month at
     // once, from the weekday's name, which keeps the focus when pressed from
@@ -481,6 +485,7 @@ const checks = {
     await page.fill('#pin-input', '482915');
     await page.click('#create-submit');
     await page.waitForSelector('#poll-body:not([hidden])');
+    if (!(await foot())) problems.push('fair-pick: a date poll does not say in its foot what it gives to research');
 
     // A named vote, every date ○ at once, shows who voted but not how until
     // the close; a second, every date ✕, is named as absent from the day
@@ -541,6 +546,7 @@ const checks = {
     // 나 wins on Borda points.
     await page.click('#new-link');
     await page.check('input[name="kind"][value="choice"]', { force: true });
+    if (await foot()) problems.push('fair-pick: the form making a place poll says what date polls give to research');
     await page.fill('#title-input', '점검 장소');
     await page.locator('#choice-list input').nth(0).fill('가');
     await page.locator('#choice-list input').nth(1).fill('나');
@@ -550,6 +556,7 @@ const checks = {
     await page.fill('#pin-input', '482915');
     await page.click('#create-submit');
     await page.waitForSelector('#poll-body:not([hidden])');
+    if (await foot()) problems.push('fair-pick: a place poll says in its foot what date polls give to research');
     const circle = [['갑', [0, 1]], ['을', [0, 1]], ['병', [1, 2]], ['정', [1, 2]], ['무', [2, 0]]];
     for (const [name, order] of circle) {
       if (await page.isVisible('#vote-other')) await page.click('#vote-other');

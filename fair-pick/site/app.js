@@ -280,7 +280,20 @@ function show() {
   if (view === 'home') showHome();
   else if (view === 'create') showCreate();
   else showPoll(state.route.id);
+  renderFoot();
   window.scrollTo(0, 0);
+}
+
+// The foot tells what date polls give to research: on home, on the form
+// while it makes a date poll, and on a date poll. A place poll gives
+// nothing, so the form making one and its page leave it out, as does a
+// poll's page until the poll has loaded.
+function renderFoot() {
+  const { view, id } = state.route;
+  let kind = 'date';
+  if (view === 'create') kind = state.kind;
+  else if (view === 'poll') kind = state.poll && state.poll.id === id ? state.poll.kind : null;
+  $('research-foot').hidden = !RESEARCH_BASE || kind !== 'date';
 }
 
 // --- Home ------------------------------------------------------------------
@@ -346,6 +359,7 @@ function renderKind() {
   $('choices-fieldset').hidden = state.kind === 'date';
   // Only a date poll may go to research, and only when the page has somewhere to send it.
   $('research-fieldset').hidden = !RESEARCH_BASE || state.kind !== 'date';
+  renderFoot();
 }
 
 function moveMonth(step) {
@@ -626,6 +640,7 @@ function signedOut(error) {
   forgetEntry(state.route.id);
   state.poll = null;
   state.draft = null;
+  renderFoot();
   if (LINKS) missing(error.message);
   else showGate(error.message);
 }
@@ -695,6 +710,7 @@ function renderPoll({ quiet = false } = {}) {
     state.notice = '';
   }
   updateEntry(state.poll.id, { title: state.poll.title, kind: state.poll.kind });
+  renderFoot();
   renderHeader();
   renderDecision();
   renderResearch();
@@ -2163,7 +2179,6 @@ function wire() {
 
 async function main() {
   document.body.dataset.mode = LINKS ? 'links' : 'server';
-  $('research-foot').hidden = !RESEARCH_BASE;
   wire();
   if (!await receive(location.hash)) show();
   await loadHolidays();

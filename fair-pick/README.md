@@ -79,8 +79,9 @@ live](#where-the-polls-live) changes how a poll gets from one phone to another.
 7. **Research.** Where the page has somewhere to send them, every date poll's answers go to
    research once it closes. The form tells the maker so, and every voter reads it above their
    answers, with that whoever does not want it need not vote; once the poll closes, the maker's
-   device sends the answers without names, or says why it does not. [Research
-   donations](#research-donations) says what goes and who sees it.
+   device sends the answers without names, or says why it does not. The page's foot says it too,
+   on home and on date polls; a place poll, which gives nothing, and the form while it makes one
+   leave it out. [Research donations](#research-donations) says what goes and who sees it.
 
 ## How the group's choice is made
 
