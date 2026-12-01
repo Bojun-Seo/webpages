@@ -279,8 +279,10 @@ export function checked(state, { KINDS, LIMITS, gradesFit, pointsOf, isDate }) {
   if (!KINDS.includes(state.kind) || typeof state.title !== 'string' || !state.title) fail();
   const { options } = state;
   if (!Array.isArray(options) || options.length < LIMITS.minOptions || options.length > LIMITS.options[state.kind]) fail();
+  // A date, or a time on one, named as poll-rules.js lets it be.
+  const slotFits = (slot) => slot === undefined || (typeof slot === 'string' && slot !== '' && [...slot].length <= LIMITS.slot);
   const fits = state.kind === 'date'
-    ? options.every((option) => isDate(option?.date))
+    ? options.every((option) => isDate(option?.date) && slotFits(option.slot))
     : options.every((option) => typeof option?.label === 'string' && option.label !== '');
   if (!fits) fail();
   if (state.deadline !== null && Number.isNaN(Date.parse(state.deadline))) fail();
@@ -309,7 +311,9 @@ export function checked(state, { KINDS, LIMITS, gradesFit, pointsOf, isDate }) {
     kind: state.kind,
     title: state.title,
     note: typeof state.note === 'string' ? state.note : '',
-    options: options.map((option) => (state.kind === 'date' ? { date: option.date } : { label: option.label })),
+    options: options.map((option) => (state.kind === 'date'
+      ? { date: option.date, ...(option.slot !== undefined && { slot: option.slot }) }
+      : { label: option.label })),
     deadline: state.deadline,
     ...(state.kind === 'date' && state.research === true && { research: true }),
     createdAt: state.createdAt,

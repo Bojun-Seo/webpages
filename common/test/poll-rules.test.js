@@ -61,6 +61,29 @@ test('a date poll keeps its dates sorted and turns down the past, the far future
   assert.match(checkPoll(datePoll({ options: month }), NOW).problem, /31개까지/);
 });
 
+test('a date poll takes times on its dates, each once, in the order given', () => {
+  const slotted = (options) => checkPoll(datePoll({ options }), NOW);
+  const { poll } = slotted([
+    { date: '2026-12-05', slot: ' 점심 ' }, { date: '2026-12-04', slot: '저녁' }, { date: '2026-12-05', slot: '저녁' },
+    '2026-12-03',
+  ]);
+  assert.deepEqual(poll.options, [
+    { date: '2026-12-03' }, { date: '2026-12-04', slot: '저녁' },
+    { date: '2026-12-05', slot: '점심' }, { date: '2026-12-05', slot: '저녁' },
+  ]);
+  // One date split in two is a poll of two.
+  assert.ok(slotted([{ date: '2026-12-05', slot: '11시' }, { date: '2026-12-05', slot: '12시' }]).poll);
+  assert.match(slotted([{ date: '2026-12-05', slot: '오전' }, { date: '2026-12-05', slot: ' 오전' }]).problem, /같은 시간대/);
+  assert.match(slotted([{ date: '2026-12-05' }, { date: '2026-12-05', slot: '오후' }]).problem, /섞여/);
+  assert.match(slotted([{ date: '2026-12-05', slot: '가'.repeat(13) }, '2026-12-06']).problem, /12자까지/);
+  assert.match(slotted([{ date: '2026-12-05', slot: 7 }, '2026-12-06']).problem, /시간대를 다시/);
+  // A month of mornings and afternoons, and no more.
+  const month = Array.from({ length: 31 }, (_, i) => addDays('2026-12-01', i));
+  const halves = month.flatMap((date) => [{ date, slot: '오전' }, { date, slot: '오후' }]);
+  assert.equal(slotted(halves).poll.options.length, LIMITS.options.date);
+  assert.match(slotted([...halves, { date: '2026-12-31', slot: '저녁' }]).problem, /62개까지/);
+});
+
 test('a choice poll cleans its options and turns down blanks and repeats', () => {
   const input = { kind: 'choice', title: ' 회식 장소 ', options: [' 고깃집 ', '횟집', { label: '중식당' }] };
   const { poll } = checkPoll(input, NOW);

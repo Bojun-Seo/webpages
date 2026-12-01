@@ -1,10 +1,12 @@
 // What a closed date poll gives to research when its maker asked and every
 // voter went along (poll-rules.js, researchStatus): each voter's ✕ △ ○ for
-// each date, and of each date only its weekday and whether it is a public
-// holiday. No name, title, note, date, group ID or PIN, and no order of the
+// each option, a date or a time on one, and of each option only the
+// weekday and whether the day is a public holiday; each time is an option
+// of its own. No name, title, note, date, time, group ID or PIN, and no order of the
 // voters: the rows are sorted, so that nobody can tell from the record who
-// voted first. The page builds it on its maker's phone; the API checks it
-// with the same rules before it keeps it. fair-pick/README.md says more.
+// voted first. The API builds it for a poll it keeps, and the maker's phone
+// for a poll in links; the API checks it with the same rules before it
+// keeps it. fair-pick/README.md says more.
 
 import { LIMITS, gradesFit } from './poll-rules.js';
 import { weekdayOf } from './calendar.js';

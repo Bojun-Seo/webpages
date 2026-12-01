@@ -346,6 +346,23 @@ test('a link of thirty voters on a whole month of dates stays short enough to se
   assert.ok(link.length < 4000, `${link.length} characters`);
 });
 
+test('a date poll split into times goes round in links with its times', async () => {
+  const { a } = await maker({ options: [{ date: '2026-12-04', slot: '점심' }, { date: '2026-12-04', slot: '저녁' }, '2026-12-05'] });
+  const b = phone();
+  const opened = await b.client.open(await a.client.linkOf('team-dinner'), 'team-dinner', '482915');
+  assert.deepEqual(opened.poll.options, [
+    { date: '2026-12-04', slot: '점심' }, { date: '2026-12-04', slot: '저녁' }, { date: '2026-12-05' },
+  ]);
+  await b.client.vote('team-dinner', {}, { name: '김민수', grades: [2, 0, 1] });
+  await a.client.open(await b.client.linkOf('team-dinner'), 'team-dinner', '482915');
+  assert.deepEqual(stored(a), ['201']);
+
+  // A time that is not one is refused with the poll.
+  const state = a.storage.read()['team-dinner'].state;
+  assert.throws(() => checked({ ...state, options: [{ date: '2026-12-04', slot: '' }, ...state.options.slice(1)] }, rules));
+  assert.throws(() => checked({ ...state, options: [{ date: '2026-12-04', slot: '가'.repeat(13) }, ...state.options.slice(1)] }, rules));
+});
+
 test('pasted text gives up each payload once', async () => {
   const payload = `1.${'a'.repeat(16)}.${'b'.repeat(60)}`;
   assert.deepEqual(payloadsIn(`보세요 https://x.test/fair-pick/#${payload} 그리고 ${payload}`).map((p) => p.uid), ['a'.repeat(16)]);

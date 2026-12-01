@@ -6,7 +6,9 @@
 import { addDays, isDate, koreaDate } from './calendar.js';
 
 // A poll decides a date, picked on a calendar, or one of the options its
-// maker writes down: a place, a menu, anything.
+// maker writes down: a place, a menu, anything. A date poll's options are
+// whole days, { date }, or times on them, { date, slot }, a slot being
+// whatever its maker calls that part of the day: 11시, 점심, 오후.
 export const KINDS = ['date', 'choice'];
 
 // How a voter answers a date poll: each date ✕, △ or ○, a grade's index
@@ -76,7 +78,12 @@ export const LIMITS = {
   label: 40,
   name: 20,
   minOptions: 2,
-  options: { date: 31, choice: 20 },
+  // The most options a poll may have: for a date poll its dates and the
+  // times on them together, as many as a month of mornings and afternoons.
+  options: { date: 62, choice: 20 },
+  // The most dates a date poll may have, and the longest a time's name.
+  dates: 31,
+  slot: 12,
   ballots: 100,
   idMin: 4,
   idMax: 30,
@@ -163,16 +170,42 @@ function checkOptions(kind, options, today) {
   if (!Array.isArray(options) || options.length < LIMITS.minOptions) {
     return { problem: `후보를 ${LIMITS.minOptions}개 이상 넣어 주세요.` };
   }
-  if (options.length > most) return { problem: `후보는 ${most}개까지 넣을 수 있어요.` };
+  if (options.length > most) {
+    return { problem: kind === 'date' ? `후보는 날짜와 시간대를 합해 ${most}개까지 넣을 수 있어요.` : `후보는 ${most}개까지 넣을 수 있어요.` };
+  }
   if (kind === 'date') {
     const last = addDays(today, LIMITS.dateAhead);
-    const dates = options.map((option) => (typeof option === 'string' ? option : option?.date));
+    const read = options.map((option) => (typeof option === 'string' ? { date: option } : option || {}));
+    const dates = read.map((option) => option.date);
     if (!dates.every(isDate)) return { problem: '날짜를 다시 골라 주세요.' };
     if (dates.some((date) => date < today)) return { problem: '지난 날짜는 후보로 넣을 수 없어요.' };
     if (dates.some((date) => date > last)) return { problem: '2년 안의 날짜만 넣을 수 있어요.' };
-    const unique = [...new Set(dates)].sort();
-    if (unique.length !== dates.length) return { problem: '같은 날짜가 두 번 들어 있어요.' };
-    return { options: unique.map((date) => ({ date })) };
+    if (read.some((option) => option.slot != null && typeof option.slot !== 'string')) {
+      return { problem: '시간대를 다시 정해 주세요.' };
+    }
+    const slots = read.map((option) => cleanText(option.slot));
+    if (slots.some((slot) => lengthOf(slot) > LIMITS.slot)) {
+      return { problem: `시간대 이름은 ${LIMITS.slot}자까지 쓸 수 있어요.` };
+    }
+    const days = [...new Set(dates)].sort();
+    if (days.length > LIMITS.dates) return { problem: `날짜는 ${LIMITS.dates}개까지 넣을 수 있어요.` };
+    // Each date once as a whole day, or as times of it, each once, in the
+    // order given.
+    const kept = [];
+    for (const date of days) {
+      const times = slots.filter((_, i) => dates[i] === date);
+      if (times.length === 1 && times[0] === '') {
+        kept.push({ date });
+        continue;
+      }
+      if (times.every((slot) => slot === '')) return { problem: '같은 날짜가 두 번 들어 있어요.' };
+      if (times.includes('')) return { problem: '시간대를 나눈 날짜에 시간대 없는 후보가 섞여 있어요.' };
+      if (new Set(times.map((slot) => slot.toLowerCase())).size !== times.length) {
+        return { problem: '한 날짜에 같은 시간대가 두 번 들어 있어요.' };
+      }
+      for (const slot of times) kept.push({ date, slot });
+    }
+    return { options: kept };
   }
   const labels = options.map((option) => cleanText(typeof option === 'string' ? option : option?.label));
   if (labels.some((label) => label === '')) return { problem: '비어 있는 후보가 있어요.' };
@@ -187,7 +220,8 @@ function checkOptions(kind, options, today) {
 
 // A new poll from what its maker entered, { kind, title, note, options,
 // deadline, research }, as { poll } or { problem }: candidate dates sorted,
-// text cleaned, the deadline an ISO time or null, and `research: true` only
+// the times on each in the order given, text cleaned, the deadline an ISO
+// time or null, and `research: true` only
 // for a date poll whose maker asked. `now` is the time in ms.
 export function checkPoll(input, now = Date.now()) {
   const kind = KINDS.includes(input?.kind) ? input.kind : null;

@@ -401,6 +401,21 @@ test('a poll that asks for research keeps its own record of its ballots when it 
   assert.equal((await call('POST', '/donations', { body: { id, key: seen.key, record: RECORD } })).status, 410);
 });
 
+test('a date poll split into times keeps them, and its record takes each time for an option', async () => {
+  const options = [{ date: '2026-12-04', slot: '점심' }, { date: '2026-12-04', slot: '저녁' }, '2026-12-05'];
+  const { call, env, token, poll } = await made({ research: true, options });
+  assert.deepEqual(poll.options, [
+    { date: '2026-12-04', slot: '점심' }, { date: '2026-12-04', slot: '저녁' }, { date: '2026-12-05' },
+  ]);
+  await voteIn(call, token, '김민수', [2, 0, 1]);
+  await voteIn(call, token, '이영희', [0, 2, 2]);
+  assert.equal((await call('PUT', '/polls/team-dinner/ballot', { token, body: { name: '박지훈', grades: [2, 2] } })).status, 400);
+  const closed = await call('POST', '/polls/team-dinner/close', { token });
+  assert.equal(closed.body.poll.decision.index, 2);
+  const [kept] = researchIn(env).records.values();
+  assert.deepEqual(kept.record, { v: 1, weekdays: [5, 5, 6], holidays: [0, 0, 0], answers: [[0, 2, 2], [2, 0, 1]] });
+});
+
 test('a poll whose deadline passes keeps its record, though nobody opens it again', async () => {
   const { call, env, clock, token } = await made({ research: true, deadline: '2026-11-25T18:00:00+09:00' });
   const object = env.POLLS.objects.get('team-dinner');

@@ -568,6 +568,32 @@ const checks = {
     const wrong = await page.textContent('#enter-message');
     if (!/번 더 틀리면/.test(wrong)) problems.push(`fair-pick: a wrong PIN says "${wrong}"`);
 
+    // Dates split into times: every Friday of next month in a morning and an
+    // afternoon, but the first in a morning alone, each time an option.
+    await page.click('#new-link');
+    await page.waitForSelector('#picker .cal-day');
+    await page.click('#picker [data-focus="next"]');
+    await page.click('#picker [data-focus="wd:5"]');
+    await page.click('#slot-presets [data-focus="preset:1"]');
+    const days = await page.locator('#picked-list li').count();
+    await page.locator('#picked-list li').first().locator('.slot-toggle', { hasText: '오후' }).click();
+    if (!(await page.textContent('#picked-count')).includes(`후보 ${days * 2 - 1}개`)) {
+      problems.push(`fair-pick: ${days} Fridays in halves, one without its afternoon, count "${await page.textContent('#picked-count')}"`);
+    }
+    await page.fill('#title-input', '점검 시간대');
+    await page.fill('#id-input', 'smoke-slots');
+    await page.fill('#pin-input', '482915');
+    await page.click('#create-submit');
+    await page.waitForSelector('#poll-body:not([hidden])');
+    const times = await page.$$eval('#ballot legend', (legends) => legends.map((legend) => legend.textContent));
+    const mornings = times.filter((time) => time.includes('오전')).length;
+    const afternoons = times.filter((time) => time.includes('오후')).length;
+    if (times.length !== days * 2 - 1 || mornings !== days || afternoons !== days - 1 || times[1].includes('오후')) {
+      problems.push(`fair-pick: the times of the poll split into them read ${JSON.stringify(times)}`);
+    }
+    await page.click('#view-poll .eyebrow a');
+    await page.waitForSelector('#view-home:not([hidden])');
+
     // Majorities that go round in a circle, 가 over 나 3-2, 나 over 다 4-1 and
     // 다 over 가 3-2, show as the Condorcet paradox once the poll closes, and
     // 나 wins on Borda points.

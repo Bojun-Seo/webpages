@@ -382,6 +382,63 @@ button.cal-wd { color: var(--ink); text-decoration: underline dotted; text-under
 .chips .sun, .chips .holiday { color: var(--sun); }
 .chips .sat { color: var(--sat); }
 
+/* Times on the dates of a new poll */
+.slot-presets { display: flex; flex-wrap: wrap; gap: 0.4rem; }
+.act[aria-pressed="true"], .hour[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--on-accent);
+}
+.slot-hours { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 0.3rem; }
+.hour {
+  padding: 0.4rem 0;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 0.8125rem;
+  font-variant-numeric: tabular-nums;
+}
+.slot-add { display: flex; gap: 0.5rem; }
+.slot-add input { flex: 1; min-width: 0; }
+.picked-box { display: grid; gap: 0.5rem; }
+#picked-count.over { color: var(--danger); font-weight: 600; }
+.slot-days { list-style: none; margin: 0; padding: 0; display: grid; }
+.slot-day { display: grid; gap: 0.4rem; padding: 0.6rem 0; border-top: 1px solid var(--line); }
+.slot-day:last-child { border-bottom: 1px solid var(--line); }
+.slot-day-head { display: flex; align-items: center; gap: 0.5rem; }
+.slot-day-head .day { font-weight: 700; font-size: 0.9375rem; }
+.slot-day-head .day.sun, .slot-day-head .day.holiday { color: var(--sun); }
+.slot-day-head .day.sat { color: var(--sat); }
+.day-x {
+  margin-left: auto;
+  width: 1.9rem;
+  height: 1.9rem;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 50%;
+  background: var(--surface);
+  color: var(--muted);
+}
+.slot-toggles { display: flex; flex-wrap: wrap; gap: 0.35rem; }
+.slot-toggle, .slot-more {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.25rem 0.7rem;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 0.8125rem;
+  font-weight: 500;
+}
+.slot-toggle[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); color: var(--ink); font-weight: 600; }
+.slot-toggle[aria-pressed="false"] { text-decoration: line-through; }
+.slot-toggle.own { border-style: dashed; }
+.slot-toggle .x { color: var(--muted); font-weight: 700; }
+.slot-more { border-style: dashed; color: var(--accent); font-weight: 700; }
+
 /* Choice inputs */
 .choice-list { margin: 0; padding: 0; list-style: none; display: grid; gap: 0.5rem; counter-reset: choice; }
 .choice-list li { display: flex; gap: 0.5rem; align-items: center; counter-increment: choice; }
@@ -468,6 +525,8 @@ button.cal-wd { color: var(--ink); text-decoration: underline dotted; text-under
 .opt { font-weight: 600; }
 .opt.sun, .opt.holiday { color: var(--sun); }
 .opt.sat { color: var(--sat); }
+/* A time on a date reads in the text's own colour, after the date's. */
+.opt .opt-slot { color: var(--ink); font-weight: 700; }
 .tag {
   font-size: 0.6875rem;
   font-weight: 600;

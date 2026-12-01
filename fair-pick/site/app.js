@@ -21,8 +21,8 @@ import { donationOf } from '../common/research.js';
 import { decide, mileage, otherRules, pairwise, pick, scoreOf } from '../common/social-choice.js';
 
 const {
-  DATE_GRADES, LIMITS, MEH, NO, RESEARCH_IN, RESEARCH_OUT, YES, checkBallot, checkPoll, idProblem, newPinProblem,
-  normalizeId, orderOf, pinProblem, pointsOf, weakPin,
+  DATE_GRADES, LIMITS, MEH, NO, RESEARCH_IN, RESEARCH_OUT, YES, checkBallot, checkPoll, cleanText, idProblem, lengthOf,
+  newPinProblem, normalizeId, orderOf, pinProblem, pointsOf, weakPin,
 } = pollRules;
 
 // Where this browser keeps, for each poll it has been in, the token the
@@ -97,10 +97,19 @@ const state = {
   through: null,
   today: koreaDate(),
   route: { view: 'home' },
-  // The form for a new poll.
+  // The form for a new poll. A date poll's dates may be split into times:
+  // `slots` every date has, but those a date leaves out (`slotsOff`, by
+  // date, their slotKey), and those a date has of its own (`ownSlots`, by
+  // date); `hours` whether the grid of hours is open, and `addingSlot` the
+  // date whose own time is being typed in.
   kind: 'date',
   month: null,
   picked: new Set(),
+  slots: [],
+  slotsOff: new Map(),
+  ownSlots: new Map(),
+  hours: false,
+  addingSlot: null,
   choices: ['', ''],
   // The poll shown, its ballots and when they were loaded, and the ballot
   // being filled in: { pollId, ballotId, count, name, grades, order }, as
@@ -236,20 +245,38 @@ function thisYear() {
 }
 
 // What option `index` of `poll` says, and for a date how the calendar
-// marks it and the holiday it is.
+// marks it, the holiday it is, and the time on it, if it is one.
 function optionOf(poll, index) {
   const option = poll.options[index];
-  if (poll.kind !== 'date') return { text: option.label, mark: '', holiday: null };
+  if (poll.kind !== 'date') return { text: option.label, day: option.label, mark: '', holiday: null, slot: null };
+  const day = dateLabel(option.date, thisYear());
   return {
-    text: dateLabel(option.date, thisYear()),
+    text: option.slot ? `${day} ${option.slot}` : day,
+    day,
     mark: dayKind(option.date, state.holidays),
     holiday: state.holidays[option.date] || null,
+    slot: option.slot || null,
   };
 }
 
 function optionNode(poll, index, tag = 'span') {
-  const { text, mark, holiday } = optionOf(poll, index);
-  return [el(tag, { class: `opt ${mark}` }, text), holiday && el('span', { class: 'tag holiday' }, holiday)];
+  const { day, mark, holiday, slot } = optionOf(poll, index);
+  return [
+    el(tag, { class: `opt ${mark}` }, day, slot && [' ', el('span', { class: 'opt-slot' }, slot)]),
+    holiday && el('span', { class: 'tag holiday' }, holiday),
+  ];
+}
+
+// What a date poll's options are called in a sentence: days, or times
+// once its dates are split into them. The two take the same particles
+// (날이, 시간이), so a sentence holds either.
+function unitOf(poll) {
+  return poll.kind === 'date' && poll.options.some((option) => option.slot) ? '시간' : '날';
+}
+
+// When, pointing at the day or the time: 이날, 이 시간에.
+function thatUnit(poll, near = '이') {
+  return unitOf(poll) === '날' ? `${near}날` : `${near} 시간에`;
 }
 
 // --- Views -----------------------------------------------------------------
@@ -342,20 +369,22 @@ async function onEnter(event) {
 function showCreate() {
   document.title = '새 투표 · 모임 투표';
   state.today = koreaDate();
-  for (const date of [...state.picked]) if (date < state.today) state.picked.delete(date);
+  for (const date of [...state.picked]) if (date < state.today) dropDate(date);
   const first = monthOf(state.today);
   if (!state.month || monthsBetween(first, state.month) < 0) state.month = first;
   const now = new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 16);
   $('deadline-input').min = now;
   renderKind();
   renderPicker();
-  renderPicked();
+  renderSlots();
   renderChoices();
 }
 
 function renderKind() {
   for (const radio of document.querySelectorAll('input[name="kind"]')) radio.checked = radio.value === state.kind;
   $('dates-fieldset').hidden = state.kind !== 'date';
+  $('slots-fieldset').hidden = state.kind !== 'date';
+  $('picked-box').hidden = state.kind !== 'date';
   $('choices-fieldset').hidden = state.kind === 'date';
   // Only a date poll may go to research, and only when the page has somewhere to send it.
   $('research-fieldset').hidden = !RESEARCH_BASE || state.kind !== 'date';
@@ -372,14 +401,23 @@ function moveMonth(step) {
 }
 
 function pickDates(next) {
-  if (next.size > LIMITS.options.date) {
-    say('create-message', `날짜는 ${LIMITS.options.date}개까지 고를 수 있어요.`);
+  if (next.size > LIMITS.dates) {
+    say('create-message', `날짜는 ${LIMITS.dates}개까지 고를 수 있어요.`);
     return;
   }
   say('create-message');
+  for (const date of [...state.picked]) if (!next.has(date)) dropDate(date);
   state.picked = next;
   keepFocus($('picker'), renderPicker);
   renderPicked();
+}
+
+// Takes date `date` out of the new poll, with what it had of its own times.
+function dropDate(date) {
+  state.picked.delete(date);
+  state.slotsOff.delete(date);
+  state.ownSlots.delete(date);
+  if (state.addingSlot === date) state.addingSlot = null;
 }
 
 function pickDate(iso) {
@@ -447,24 +485,295 @@ function renderPicker() {
   $('picker').replaceChildren(head, el('div', { class: 'cal-grid' }, weekdays, days), note || '');
 }
 
+// --- Times on the dates of a new poll ---------------------------------------
+
+// What every date may be split into at once: nothing, the day in halves or
+// by its meals; or hours picked from a grid, 8시 to 22시.
+const SLOT_PRESETS = [
+  ['날짜만', []],
+  ['오전·오후', ['오전', '오후']],
+  ['아침·점심·저녁', ['아침', '점심', '저녁']],
+];
+const HOURS = Array.from({ length: 15 }, (_, i) => `${i + 8}시`);
+
+// What two names of a time compare as, as poll-rules.js compares them.
+const slotKey = (slot) => cleanText(slot).toLowerCase();
+
+// The hour a part of the day stands for, when it is named alone.
+const DAY_PARTS = { 새벽: 4, 아침: 8, 오전: 10, 브런치: 11, 점심: 12, 낮: 13, 오후: 15, 저녁: 18, 밤: 21 };
+
+// The minutes after midnight a time's name stands for, or null when it
+// names none: 19:30, 13시, 7시 반, 오후 2시, 저녁 7시, 점심. An hour from 1
+// to 7 alone is taken for the afternoon, as a dinner at 7 is at 19:00.
+function minuteOf(slot) {
+  const text = slot.replace(/\s+/g, '');
+  if (text in DAY_PARTS) return DAY_PARTS[text] * 60;
+  const clock = /^(\d{1,2}):(\d{2})$/.exec(text);
+  if (clock) {
+    const [hour, minute] = [Number(clock[1]), Number(clock[2])];
+    return hour < 24 && minute < 60 ? hour * 60 + minute : null;
+  }
+  const said = /^(새벽|아침|오전|점심|낮|오후|저녁|밤)?(\d{1,2})시(?:(\d{1,2})분|(반))?$/.exec(text);
+  if (!said) return null;
+  const [, part, h, m, half] = said;
+  let hour = Number(h);
+  const minute = half ? 30 : Number(m || 0);
+  if (hour > 24 || minute >= 60) return null;
+  if (part === '점심') hour += hour < 6 ? 12 : 0;
+  else if (part ? ['낮', '오후', '저녁', '밤'].includes(part) : hour >= 1 && hour <= 7) hour += hour < 12 ? 12 : 0;
+  return hour * 60 + minute;
+}
+
+// `slots` in the order of the day when every one of them names a time,
+// else as they are.
+function inDayOrder(slots) {
+  const minutes = slots.map(minuteOf);
+  if (minutes.some((minute) => minute === null)) return slots;
+  return slots.map((slot, i) => [slot, minutes[i]]).sort((a, b) => a[1] - b[1]).map(([slot]) => slot);
+}
+
+// The times date `date` of the new poll is split into: those of every
+// date it keeps, and its own; none for a whole day.
+function slotsOf(date) {
+  const off = state.slotsOff.get(date);
+  return inDayOrder([...state.slots.filter((slot) => !off?.has(slotKey(slot))), ...(state.ownSlots.get(date) || [])]);
+}
+
+// Whether any date of the new poll is split into times.
+function slotted() {
+  return state.slots.length > 0 || [...state.ownSlots.values()].some((own) => own.length > 0);
+}
+
+// The options of the new date poll: each picked date whole, or each of
+// its times.
+function dateOptions() {
+  return [...state.picked].sort().flatMap((date) => {
+    const slots = slotsOf(date);
+    return slots.length ? slots.map((slot) => ({ date, slot })) : [{ date }];
+  });
+}
+
+// A time as typed in, cleaned, or null with what is wrong said at `where`.
+function newSlot(value, where) {
+  const slot = cleanText(value);
+  if (!slot) return null;
+  if (lengthOf(slot) > LIMITS.slot) {
+    say(where, `시간대 이름은 ${LIMITS.slot}자까지 쓸 수 있어요.`);
+    return null;
+  }
+  return slot;
+}
+
+// Splits every date into `slots`, as a preset does, and drops what each
+// date had of its own.
+function setSlots(slots, { hours = false } = {}) {
+  state.slots = inDayOrder([...slots]);
+  state.slotsOff = new Map();
+  state.ownSlots = new Map();
+  state.hours = hours;
+  state.addingSlot = null;
+  say('slot-message');
+  renderSlots();
+}
+
+// Adds a time every date is split into; a date that had it of its own
+// now has it with the others. Says whether it did.
+function addSlot(value) {
+  const slot = newSlot(value, 'slot-message');
+  if (!slot) return false;
+  const key = slotKey(slot);
+  if (state.slots.some((other) => slotKey(other) === key)) {
+    say('slot-message', '이미 있는 시간대예요.');
+    return false;
+  }
+  for (const [date, own] of state.ownSlots) state.ownSlots.set(date, own.filter((other) => slotKey(other) !== key));
+  state.slots = inDayOrder([...state.slots, slot]);
+  say('slot-message');
+  renderSlots();
+  return true;
+}
+
+function removeSlot(slot) {
+  const key = slotKey(slot);
+  state.slots = state.slots.filter((other) => slotKey(other) !== key);
+  for (const off of state.slotsOff.values()) off.delete(key);
+  say('slot-message');
+  renderSlots();
+}
+
+// Leaves out time `slot` of every date on date `date` alone, or takes it
+// back there.
+function toggleDateSlot(date, slot) {
+  const key = slotKey(slot);
+  const off = new Set(state.slotsOff.get(date));
+  if (off.has(key)) off.delete(key);
+  else off.add(key);
+  state.slotsOff.set(date, off);
+  keepFocus($('picked-list'), renderPicked);
+}
+
+// Adds a time of its own to date `date`; one every date has comes back
+// on there instead. Says whether it did.
+function addOwnSlot(date, value) {
+  const slot = newSlot(value, 'slot-message');
+  if (!slot) return false;
+  const key = slotKey(slot);
+  const off = state.slotsOff.get(date);
+  if (state.slots.some((other) => slotKey(other) === key)) {
+    off?.delete(key);
+  } else {
+    const own = state.ownSlots.get(date) || [];
+    if (own.some((other) => slotKey(other) === key)) {
+      say('slot-message', '그날에 이미 있는 시간대예요.');
+      return false;
+    }
+    state.ownSlots.set(date, [...own, slot]);
+  }
+  say('slot-message');
+  state.addingSlot = null;
+  renderPicked();
+  $('picked-list').querySelector(`[data-focus="more:${date}"]`)?.focus();
+  return true;
+}
+
+function removeOwnSlot(date, slot) {
+  const key = slotKey(slot);
+  state.ownSlots.set(date, (state.ownSlots.get(date) || []).filter((other) => slotKey(other) !== key));
+  keepFocus($('picked-list'), renderPicked, () => $('picked-list').querySelector(`[data-focus="more:${date}"]`));
+}
+
+// Enter in a box that adds a time adds it, and does not send the form.
+function onSlotKey(event, add) {
+  if (event.key === 'Enter') {
+    event.preventDefault();
+    add();
+  } else if (event.key === 'Escape' && state.addingSlot) {
+    const date = state.addingSlot;
+    state.addingSlot = null;
+    renderPicked();
+    $('picked-list').querySelector(`[data-focus="more:${date}"]`)?.focus();
+  }
+}
+
+function addTypedSlot() {
+  if (addSlot($('slot-input').value)) $('slot-input').value = '';
+}
+
+function renderSlots() {
+  const keys = state.slots.map(slotKey).join('|');
+  const presets = SLOT_PRESETS.map(([name, slots], i) => el('button', {
+    type: 'button', class: 'act', 'data-focus': `preset:${i}`,
+    'aria-pressed': String(!state.hours && keys === slots.map(slotKey).join('|')),
+    onclick: () => setSlots(slots),
+  }, name));
+  presets.push(el('button', {
+    type: 'button', class: 'act', 'data-focus': 'preset:hours', 'aria-pressed': String(state.hours),
+    'aria-expanded': String(state.hours), 'aria-controls': 'slot-hours',
+    onclick: () => {
+      // The grid starts from no hours, unless every time is one of its hours already.
+      if (!state.hours && !state.slots.every((slot) => HOURS.includes(slot))) setSlots([], { hours: true });
+      else {
+        state.hours = !state.hours;
+        renderSlots();
+      }
+    },
+  }, '시각 고르기'));
+  keepFocus($('slot-presets'), () => $('slot-presets').replaceChildren(...presets));
+  $('slot-hours').hidden = !state.hours;
+  keepFocus($('slot-hours'), () => $('slot-hours').replaceChildren(...HOURS.map((hour) => {
+    const on = state.slots.includes(hour);
+    return el('button', {
+      type: 'button', class: 'hour', 'data-focus': `hour:${hour}`, 'aria-pressed': String(on),
+      onclick: () => (on ? removeSlot(hour) : addSlot(hour)),
+    }, hour);
+  })));
+  $('slot-list').hidden = state.slots.length === 0;
+  keepFocus($('slot-list'), () => $('slot-list').replaceChildren(...state.slots.map((slot) => el('li', null, el('button', {
+    type: 'button', 'data-focus': `slot:${slotKey(slot)}`, 'aria-label': `모든 날짜에서 ${slot} 빼기`,
+    onclick: () => removeSlot(slot),
+  }, slot, el('span', { class: 'x', 'aria-hidden': 'true' }, '×'))))), () => $('slot-input'));
+  renderPicked();
+}
+
+// The dates picked, each with its times once any date is split: those of
+// every date, each to leave out or take back on that date, those of its
+// own, and a way to add one there.
 function renderPicked() {
   const dates = [...state.picked].sort();
-  $('picked-count').textContent = dates.length
-    ? `${dates.length}개 골랐어요. (최대 ${LIMITS.options.date}개)`
-    : '아직 고른 날짜가 없어요.';
-  $('picked-list').replaceChildren(...dates.map((iso, i) => el('li', null,
-    el('button', {
-      type: 'button', 'data-focus': `chip:${iso}`, 'aria-label': `${dateLabel(iso, 0)} 빼기`,
-      onclick: () => {
-        const neighbour = dates[i + 1] || dates[i - 1];
-        state.picked.delete(iso);
-        renderPicker();
-        renderPicked();
-        const next = neighbour && $('picked-list').querySelector(`[data-focus="chip:${neighbour}"]`);
-        (next || $('picker').querySelector('.cal-day:not(:disabled)'))?.focus();
-      },
-    }, el('span', { class: dayKind(iso, state.holidays) }, dateLabel(iso, thisYear())),
-    el('span', { class: 'x', 'aria-hidden': 'true' }, '×')))));
+  const split = slotted();
+  const count = state.kind === 'date' ? dateOptions().length : 0;
+  const over = count > LIMITS.options.date;
+  let said = '아직 고른 날짜가 없어요.';
+  if (dates.length && !split) said = `${dates.length}개 골랐어요. (최대 ${LIMITS.dates}개)`;
+  else if (dates.length) {
+    said = `날짜 ${dates.length}개, 후보 ${count}개예요. (후보는 최대 ${LIMITS.options.date}개)`;
+    if (over) said += ' 날짜나 시간대를 줄여 주세요.';
+  }
+  $('picked-count').textContent = said;
+  $('picked-count').classList.toggle('over', over);
+  const list = $('picked-list');
+  list.className = split ? 'slot-days' : 'chips';
+  const drop = (iso, i) => () => {
+    const neighbour = dates[i + 1] || dates[i - 1];
+    dropDate(iso);
+    renderPicker();
+    renderPicked();
+    const next = neighbour && list.querySelector(`[data-focus="chip:${neighbour}"]`);
+    (next || $('picker').querySelector('.cal-day:not(:disabled)'))?.focus();
+  };
+  if (!split) {
+    list.replaceChildren(...dates.map((iso, i) => el('li', null,
+      el('button', {
+        type: 'button', 'data-focus': `chip:${iso}`, 'aria-label': `${dateLabel(iso, 0)} 빼기`, onclick: drop(iso, i),
+      }, el('span', { class: dayKind(iso, state.holidays) }, dateLabel(iso, thisYear())),
+      el('span', { class: 'x', 'aria-hidden': 'true' }, '×')))));
+    return;
+  }
+  list.replaceChildren(...dates.map((iso, i) => {
+    const label = dateLabel(iso, 0);
+    const off = state.slotsOff.get(iso);
+    const own = state.ownSlots.get(iso) || [];
+    const toggles = state.slots.map((slot) => {
+      const on = !off?.has(slotKey(slot));
+      return el('button', {
+        type: 'button', class: 'slot-toggle', 'aria-pressed': String(on), 'data-focus': `ds:${iso}:${slotKey(slot)}`,
+        'aria-label': `${label} ${slot} ${on ? '빼기' : '넣기'}`,
+        onclick: () => toggleDateSlot(iso, slot),
+      }, slot);
+    });
+    const mine = own.map((slot) => el('button', {
+      type: 'button', class: 'slot-toggle own', 'aria-pressed': 'true', 'data-focus': `own:${iso}:${slotKey(slot)}`,
+      'aria-label': `${label} ${slot} 빼기`,
+      onclick: () => removeOwnSlot(iso, slot),
+    }, slot, el('span', { class: 'x', 'aria-hidden': 'true' }, '×')));
+    const adding = state.addingSlot === iso;
+    const input = adding && el('input', {
+      type: 'text', class: 'own-slot', maxlength: LIMITS.slot, autocomplete: 'off', enterkeyhint: 'done',
+      placeholder: '예: 19시', 'aria-label': `${label}에만 더할 시간대`, 'data-focus': `in:${iso}`,
+      onkeydown: (event) => onSlotKey(event, () => addOwnSlot(iso, event.currentTarget.value)),
+    });
+    const whole = slotsOf(iso).length === 0;
+    const holiday = state.holidays[iso];
+    return el('li', { class: 'slot-day' },
+      el('div', { class: 'slot-day-head' },
+        el('span', { class: `day ${dayKind(iso, state.holidays)}` }, dateLabel(iso, thisYear())),
+        holiday && el('span', { class: 'tag holiday' }, holiday),
+        whole && el('span', { class: 'fine' }, '하루 전체'),
+        el('button', {
+          type: 'button', class: 'day-x', 'data-focus': `chip:${iso}`, 'aria-label': `${label} 빼기`, onclick: drop(iso, i),
+        }, '×')),
+      el('div', { class: 'slot-toggles' }, toggles, mine, !adding && el('button', {
+        type: 'button', class: 'slot-more', 'data-focus': `more:${iso}`, 'aria-label': `${label}에만 시간대 더하기`,
+        onclick: () => {
+          state.addingSlot = iso;
+          renderPicked();
+          list.querySelector(`[data-focus="in:${iso}"]`)?.focus();
+        },
+      }, '+ 이날만')),
+      adding && el('div', { class: 'slot-add' }, input, el('button', {
+        type: 'button', class: 'ghost', onclick: () => addOwnSlot(iso, input.value),
+      }, '더하기')));
+  }));
 }
 
 function renderChoices() {
@@ -509,6 +818,11 @@ function resetCreate() {
   $('create-form').reset();
   state.kind = 'date';
   state.picked = new Set();
+  state.slots = [];
+  state.slotsOff = new Map();
+  state.ownSlots = new Map();
+  state.hours = false;
+  state.addingSlot = null;
   state.choices = ['', ''];
   state.month = null;
 }
@@ -520,7 +834,7 @@ async function onCreate(event) {
     kind: state.kind,
     title: $('title-input').value,
     note: $('note-input').value,
-    options: state.kind === 'date' ? [...state.picked].sort() : state.choices,
+    options: state.kind === 'date' ? dateOptions() : state.choices,
     deadline: deadline ? `${deadline.length === 16 ? `${deadline}:00` : deadline}+09:00` : null,
     // Every date poll goes to research once it closes, as the form tells its maker.
     research: Boolean(RESEARCH_BASE) && state.kind === 'date',
@@ -788,8 +1102,8 @@ function renderDecision() {
       ? el('div', { class: 'absent', id: 'absent' },
         el('span', { class: 'absent-head' }, `불참 ${absent.length}명`),
         el('span', { class: 'absent-names' }, absent.map((ballot) => ballot.name).join(', ')),
-        el('small', null, '이날 ✕ 못 가요로 답한 사람이에요.'))
-      : el('p', { class: 'all-in' }, '투표한 사람 모두 이날 올 수 있어요.')),
+        el('small', null, `${thatUnit(poll)} ✕ 못 가요로 답한 사람이에요.`))
+      : el('p', { class: 'all-in' }, `투표한 사람 모두 ${thatUnit(poll)} 올 수 있어요.`)),
     drawn && wheelOf(tied, { winner: index }),
   ].filter(Boolean));
 }
@@ -974,16 +1288,32 @@ function onWheel(degrees, radius) {
   return [centre + radius * Math.sin(angle), centre - radius * Math.cos(angle)];
 }
 
-// What a slice says of option `index`: a date short, 12/4 (금), and a label
-// cut to `most` characters.
-function sliceLabel(index, most) {
+// How wide `text` is in ems, roughly: a Hangul syllable or other wide
+// character one, a digit, a Latin letter or a mark about half.
+function emsOf(text) {
+  return [...text].reduce((sum, char) => sum + (/[ᄀ-ᇿ　-鿿가-힯＀-￯]/u.test(char) ? 1 : 0.55), 0);
+}
+
+// `text` cut to `most` ems, with … where it was cut.
+function cutTo(text, most) {
+  if (emsOf(text) <= most) return text;
+  const chars = [...text];
+  while (chars.length > 1 && emsOf(`${chars.join('')}…`) > most) chars.pop();
+  return `${chars.join('')}…`;
+}
+
+// What a slice says of option `index` in at most `most` ems: a date short,
+// 12/4 (금), whole; a time on one after it, 12/4 (금) 오후, or on a wheel
+// whose times do not all fit so (`short`), 12/4 오후, as the time is what
+// tells it from the others that day; a label cut to fit.
+function sliceLabel(index, most, short = false) {
   const option = state.poll.options[index];
-  if (state.poll.kind === 'date') {
-    const [, month, day] = option.date.split('-').map(Number);
-    return `${month}/${day} (${WEEKDAYS[new Date(`${option.date}T00:00:00Z`).getUTCDay()]})`;
-  }
-  const chars = [...option.label];
-  return chars.length > most ? `${chars.slice(0, Math.max(1, most - 1)).join('')}…` : option.label;
+  if (state.poll.kind !== 'date') return cutTo(option.label, most);
+  const [, month, day] = option.date.split('-').map(Number);
+  const weekday = WEEKDAYS[new Date(`${option.date}T00:00:00Z`).getUTCDay()];
+  if (!option.slot) return `${month}/${day} (${weekday})`;
+  if (!short) return `${month}/${day} (${weekday}) ${option.slot}`;
+  return cutTo(`${month}/${day} ${option.slot}`, Math.max(most, emsOf(`${month}/${day}`) + 2));
 }
 
 // The colour of slice `i` of `count`, never the same as the slice beside it.
@@ -1019,6 +1349,8 @@ function wheelOf(tied, { spin = false, winner = null }) {
   const size = along ? (count <= 3 ? 17 : count <= 5 ? 15 : 13) : (count <= 16 ? 12 : 10);
   const room = along ? (2 * Math.PI * radius * 0.6 * 0.82) / count : radius * 0.62;
   const most = Math.max(2, Math.floor(room / (size * 0.98)));
+  // Every time without its weekday once one does not fit with it.
+  const short = tied.some((index) => emsOf(sliceLabel(index, most)) > most);
   const slices = tied.map((index, i) => {
     const from = i * slice;
     const to = (i + 1) * slice;
@@ -1036,7 +1368,7 @@ function wheelOf(tied, { spin = false, winner = null }) {
       svg('text', {
         x: centre, y: centre - at, 'text-anchor': 'middle', 'dominant-baseline': 'central', transform: turn,
         'font-size': size,
-      }, sliceLabel(index, most)));
+      }, sliceLabel(index, most, short)));
   });
   const pegs = tied.map((_, i) => {
     const [x, y] = onWheel(i * slice, radius + 1);
@@ -1503,7 +1835,8 @@ function updateLeft() {
   }
   if (poll.kind === 'date') {
     const left = draft.grades.filter((grade) => grade == null).length;
-    $('vote-state').textContent = left ? `날짜 ${draft.grades.length}개 가운데 ${left}개 남았어요.` : '모두 골랐어요.';
+    const what = unitOf(poll) === '날' ? '날짜' : '후보';
+    $('vote-state').textContent = left ? `${what} ${draft.grades.length}개 가운데 ${left}개 남았어요.` : '모두 골랐어요.';
     return;
   }
   const left = poll.options.length - draft.order.length;
@@ -1535,11 +1868,11 @@ function renderBallot() {
   $('voter-name').value = draft.name;
   $('voter-name').disabled = closed;
   $('vote-help').textContent = poll.kind === 'date'
-    ? '날짜마다 ○ 좋아요, △ 되긴 해요(올 수는 있지만 다른 날이 좋아요), ✕ 못 가요 가운데 골라 주세요.'
+    ? `${unitOf(poll) === '날' ? '날짜' : '후보'}마다 ○ 좋아요, △ 되긴 해요(올 수는 있지만 다른 ${unitOf(poll)}이 좋아요), ✕ 못 가요 가운데 골라 주세요.`
     : '좋은 순서대로 후보를 눌러 주세요. 누른 차례대로 1위, 2위가 되고, 마지막 하나는 저절로 꼴찌가 돼요. 순위가 붙은 후보를 다시 누르면 빠져요.';
   let quick = [];
   if (!closed && poll.kind === 'date') {
-    quick = [el('span', null, '안 고른 날 모두'), ...DATE_ORDER.map((grade) => el('button', {
+    quick = [el('span', null, `안 고른 ${unitOf(poll)} 모두`), ...DATE_ORDER.map((grade) => el('button', {
       type: 'button', class: 'ghost', onclick: () => fillRest(grade),
     }, gradeText(grade)))];
   } else if (!closed) {
@@ -1565,7 +1898,7 @@ function draftGrades() {
     draft.showMissing = true;
     for (const row of $('ballot').children) row.classList.toggle('missing', draft.grades[row.dataset.index] == null);
     const count = draft.grades.filter((grade) => grade == null).length;
-    say('vote-message', `아직 고르지 않은 날이 ${count}개 있어요.`);
+    say('vote-message', `아직 고르지 않은 ${unitOf(state.poll)}이 ${count}개 있어요.`);
     $('ballot').children[missing].querySelector('input').focus();
     return null;
   }
@@ -1727,11 +2060,11 @@ function reason(picked, index) {
   switch (picked.by) {
     case 'absent':
       return t.absent === 0
-        ? '투표한 사람이 모두 올 수 있는 날은 이것뿐이에요.'
+        ? `투표한 사람이 모두 올 수 있는 ${unitOf(poll)}은 이것뿐이에요.`
         : `못 오는 사람이 ${t.absent}명으로 가장 적어요.`;
     case 'score': {
       const who = t.absent === 0 ? '모두 올 수 있는' : `못 오는 사람이 가장 적은(${t.absent}명)`;
-      const among = picked.pool.length === poll.options.length ? '' : `${who} 날 ${picked.pool.length}개 가운데 `;
+      const among = picked.pool.length === poll.options.length ? '' : `${who} ${unitOf(poll)} ${picked.pool.length}개 가운데 `;
       return `${among}선호 점수가 ${withRo(scoreText(t.score))} 가장 높아요.`;
     }
     case 'condorcet':
@@ -1858,11 +2191,20 @@ function renderParadox(first, wins) {
     el('p', null, `맞대결에서 비긴 후보가 있어 모두를 이기는 후보가 없어요. 그래서 맨 위에서 비긴 후보들(${first.smith.length}개) 가운데 보르다 점수가 가장 높은 후보를 골라요.`));
 }
 
+// The results on a calendar, a day for each date. A date split into times
+// shows its best time: the one the fewest cannot come to, then the one
+// with the highest score; its cell's title says how many can come to each.
 function renderResultCalendar(picked) {
   const { poll, ballots } = state;
-  const byDate = new Map(poll.options.map((option, index) => [option.date, picked.tallies[index]]));
-  const months = [...new Set(poll.options.map((option) => option.date.slice(0, 7)))];
   const voters = ballots.length;
+  const timesOf = new Map();
+  poll.options.forEach((option, index) => {
+    timesOf.set(option.date, [...(timesOf.get(option.date) || []), { t: picked.tallies[index], slot: option.slot || null }]);
+  });
+  const better = (a, b) => (b.t.absent < a.t.absent || (b.t.absent === a.t.absent && b.t.score > a.t.score) ? b : a);
+  const byDate = new Map([...timesOf].map(([date, times]) => [date, times.reduce(better).t]));
+  const split = unitOf(poll) !== '날';
+  const months = [...new Set(poll.options.map((option) => option.date.slice(0, 7)))];
   $('result-cal').replaceChildren(...months.map((ym) => {
     const { year, month } = monthOf(`${ym}-01`);
     return el('div', { class: 'result-month' },
@@ -1878,20 +2220,26 @@ function renderResultCalendar(picked) {
           if (!t) return el('span', { class: `rc-day ${kind}`, 'aria-hidden': 'true' }, String(Number(iso.slice(8))));
           const can = voters - t.absent;
           const heat = t.counts[YES] === voters ? 3 : t.absent === 0 ? 2 : can * 2 >= voters ? 1 : 0;
+          const times = timesOf.get(iso);
+          const decided = times.some((time) => time.t.index === poll.decision?.index);
+          const each = split && times.some((time) => time.slot)
+            ? times.map((time) => `${time.slot || '하루'} ${voters - time.t.absent}명`).join(', ')
+            : `${can}명`;
           return el('span', {
-            class: `rc-day candidate ${kind}${poll.decision?.index === t.index ? ' top' : ''}`,
+            class: `rc-day candidate ${kind}${decided ? ' top' : ''}`,
             'data-heat': heat,
-            title: `${dateLabel(iso, 0)} · ${voters}명 중 ${can}명 가능`,
+            title: `${dateLabel(iso, 0)} · ${voters}명 중 ${each} 가능`,
           }, el('span', null, String(Number(iso.slice(8)))), el('span', { class: 'rc-count' }, `${can}/${voters}`));
         })));
-  }), el('p', { class: 'rc-legend' }, '칸의 숫자는 올 수 있는 사람(○ 또는 △)/투표한 사람입니다. 진할수록 모두가 되고, 테두리가 진한 날이 결정된 날입니다.'));
+  }), el('p', { class: 'rc-legend' }, '칸의 숫자는 올 수 있는 사람(○ 또는 △)/투표한 사람입니다. 진할수록 모두가 되고, 테두리가 진한 날이 결정된 날입니다.',
+    split ? ' 시간대를 나눈 날은 가장 많이 올 수 있는 시간대의 숫자예요.' : ''));
 }
 
 const OTHER_RULES = {
   date: [
-    ['flat', '마일리지 없이', '못 오는 사람이 가장 적은 날 가운데, 누구의 ○든 한 표로 세어 가장 많은 날.'],
-    ['likes', '○만 센다면', '못 오는 사람은 따지지 않고 ○가 가장 많은 날.'],
-    ['sum', '점수 합계 (공리주의)', '○ 2점, △ 1점, ✕ 0점을 모두 더한 값이 가장 큰 날. 여럿의 작은 만족이 몇 사람의 불참을 덮을 수 있어요.'],
+    ['flat', '마일리지 없이', (u) => `못 오는 사람이 가장 적은 ${u} 가운데, 누구의 ○든 한 표로 세어 가장 많은 ${u}.`],
+    ['likes', '○만 센다면', (u) => `못 오는 사람은 따지지 않고 ○가 가장 많은 ${u}.`],
+    ['sum', '점수 합계 (공리주의)', (u) => `○ 2점, △ 1점, ✕ 0점을 모두 더한 값이 가장 큰 ${u}. 여럿의 작은 만족이 몇 사람의 불참을 덮을 수 있어요.`],
   ],
   choice: [
     ['plurality', '최다 1위', '1위로 꼽은 사람이 가장 많은 후보. 흔한 다수결이지만, 표가 갈리면 다수가 꺼리는 후보가 뽑힐 수 있어요.'],
@@ -1908,20 +2256,22 @@ function renderOthers(picked) {
   const same = (list) => list.length === fair.length && list.every((index) => fair.includes(index));
   $('others').replaceChildren(...OTHER_RULES[poll.kind].map(([key, name, what]) => el('li', null,
     el('span', { class: 'rule-name' }, name),
-    el('span', { class: 'fine' }, what),
+    el('span', { class: 'fine' }, typeof what === 'function' ? what(unitOf(poll)) : what),
     el('span', { class: 'rule-pick' }, `→ ${picks[key].map((index) => nameOf(index)).join(', ')}`,
       same(picks[key]) && el('span', { class: 'same' }, ' 이 페이지와 같아요')))));
 }
 
 function renderHow() {
   const spinner = LINKS ? '투표를 만든 사람이' : '그룹 ID와 PIN을 아는 사람 누구나';
+  // Days, or times once the dates are split: the same sentences either way.
+  const u = unitOf(state.poll);
   const steps = state.poll.kind === 'date'
     ? [
-      '✕(못 가요)가 가장 적은 날만 남겨요. 가장 많은 사람이 올 수 있는 날이에요. 여기서는 누구나 한 사람으로 셉니다.',
-      '그중 선호 점수가 가장 높은 날이에요. 선호 점수는 그날에 ○를 준 사람들의 마일리지를 더한 값이에요.',
-      `마일리지는 모두 100%에서 시작해 ✕ 하나에 1/${state.poll.options.length}(후보 날짜 수), △ 하나에 그 절반씩 줄고, 남은 만큼이 그 사람 ○ 하나의 무게예요. 여러 날을 열어 둔 사람의 ○는 더 무겁고, 그런 사람이 △를 준 날은 그만큼 점수를 덜 받아요. ✕와 △는 남에게 맞춰 달라는 부탁이라 그만큼 마일리지가 드는 셈이에요.`,
+      `✕(못 가요)가 가장 적은 ${u}만 남겨요. 가장 많은 사람이 올 수 있는 ${u}이에요. 여기서는 누구나 한 사람으로 셉니다.`,
+      `그중 선호 점수가 가장 높은 ${u}이에요. 선호 점수는 ${thatUnit(state.poll, '그')} ○를 준 사람들의 마일리지를 더한 값이에요.`,
+      `마일리지는 모두 100%에서 시작해 ✕ 하나에 1/${state.poll.options.length}(후보 ${u === '날' ? '날짜 ' : ''}수), △ 하나에 그 절반씩 줄고, 남은 만큼이 그 사람 ○ 하나의 무게예요. 여러 ${u}을 열어 둔 사람의 ○는 더 무겁고, 그런 사람이 △를 준 ${u}은 그만큼 점수를 덜 받아요. ✕와 △는 남에게 맞춰 달라는 부탁이라 그만큼 마일리지가 드는 셈이에요.`,
       `그래도 같으면 공동 1위로 두고, 마감한 뒤 ${spinner} 공동 1위를 룰렛에 올려 돌려서 하나를 뽑아요.`,
-      '뽑힌 날에 ✕를 준 사람은 결정 바로 밑에 불참자로 이름이 나와요.',
+      `뽑힌 ${u}에 ✕를 준 사람은 결정 바로 밑에 불참자로 이름이 나와요.`,
     ]
     : [
       '모두가 모든 후보에 순위를 매겨요. 후보가 n개면 누구나 n-1점부터 0점까지를 한 번씩 주는 셈이라, 누구의 표든 무게가 같아요.',
@@ -2224,6 +2574,8 @@ function wire() {
     });
   }
   $('add-choice').addEventListener('click', addChoice);
+  $('slot-add').addEventListener('click', addTypedSlot);
+  $('slot-input').addEventListener('keydown', (event) => onSlotKey(event, addTypedSlot));
   $('random-pin').addEventListener('click', randomPin);
   $('gate-form').addEventListener('submit', onGate);
   $('vote-form').addEventListener('submit', onVote);

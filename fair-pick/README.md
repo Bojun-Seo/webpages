@@ -47,7 +47,18 @@ live](#where-the-polls-live) changes how a poll gets from one phone to another.
    on a month calendar that starts on Sunday, from this month to twelve ahead, a tap for each
    date; tapping a weekday's name picks every date on it still ahead in that month, or takes them
    all out again. Public holidays are named in the calendar and under it. Two to 31 dates, or two
-   to 20 options. Then the maker chooses the group ID and a PIN of four to eight digits; 무작위
+   to 20 options.
+
+   The dates may be split into times, each date and time then an option of its own: 12월 5일
+   11시, 12시 and 13시, or 아침, 점심 and 저녁, or 오전 and 오후. 시간대 gives every date the
+   same times at once, from 오전·오후, 아침·점심·저녁, a grid of hours from 8시 to 22시, or names
+   typed in (19:30, 브런치) of up to twelve characters; 날짜만 takes them off again. Below it each
+   date lists its times, each to leave out of that date alone or take back, and + 이날만 adds one
+   that date alone has. A date whose times are all left out is a whole day. Times that all name an
+   hour or a part of the day go in the order of the day; others keep the order they came in. A
+   poll holds at most 62 options, a month of mornings and afternoons, and the form counts them.
+
+   Then the maker chooses the group ID and a PIN of four to eight digits; 무작위
    makes one, and the guessable ones, one digit over and over or digits counting up or down
    (0000, 1234, 9876), are turned down.
 2. **Getting in.** It takes the group ID and the PIN. The browser remembers a poll it has been in,
@@ -111,6 +122,11 @@ ranks no others: a group that settles on one thing has no use for a second or th
    picked anyway, its maker is listed as absent, and everyone sees if they come after all.
 
 Each date gets one score, so the order never goes round in a circle.
+
+A poll whose dates are split into times asks and decides the same way, each date and time one
+option: n counts them all, so 12월 5일 점심 and 12월 5일 저녁 are two, and the page speaks of times
+(시간) where it would speak of days. The results calendar shows each date by its best time, the one
+the fewest cannot come to, and names how many can come to each time in the date's title.
 
 ### Places and other options: an order
 
@@ -254,11 +270,12 @@ rule leaves a tie or picks a date with fewer ○ than another. Every date poll m
 record once it closes, its maker and every voter told before, and nothing that names anyone.
 
 - **What goes.** A record of the closed poll ([`common/site/research.js`](../common/site/research.js)):
-  each voter's ✕ △ ○ for each date, the rows sorted so that the order the voters came in is lost,
-  and of each date only its weekday and whether it is a public holiday. The API adds the month it
-  arrived, and where it came from: `server` for a record it built itself, `device` for one a
-  maker's device sent. No name, title, note, date, group ID, PIN, link or address goes, and only
-  date polls give records.
+  each voter's ✕ △ ○ for each option, the rows sorted so that the order the voters came in is
+  lost, and of each option only the weekday and whether the day is a public holiday. A time on a
+  date is an option like a whole day, and its name does not go. The API adds the month it arrived,
+  and where it came from: `server` for a record it built itself, `device` for one a maker's device
+  sent. No name, title, note, date, time, group ID, PIN, link or address goes, and only date polls
+  give records.
 - **Who agrees.** Every date poll the page makes asks the question, and the form tells its maker
   so; a poll made from a page from before, whose maker left it unticked, gives nothing, and it
   cannot be added later. Each voter then reads, above their answers, that the poll's answers go to research and that
@@ -395,6 +412,10 @@ npm test
   counted again by the rule now when it is opened, and may come out differently; one left level at
   the top waits for its maker to spin the roulette, where it once followed an order drawn when it
   was made.
-- Dates are whole days; a time of day goes in the note.
+- A time on a date is only a name. The page puts in the order of the day the times it can read as
+  hours or parts of the day (19:30, 7시 반, 오후 2시, 점심), taking an hour from 1 to 7 alone for
+  the afternoon, and keeps the others in the order they came; it does not know that 점심 and 12시
+  are one time, nor that two times overlap.
+- Times cannot be changed once a poll is made, as options cannot.
 - On the API, the results refresh when the page comes back into view and with 새로고침, not by
   themselves.
