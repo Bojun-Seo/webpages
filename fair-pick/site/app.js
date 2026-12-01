@@ -776,7 +776,9 @@ function renderDecision() {
   // Who said they cannot come on the day picked, named for all to see.
   const absent = poll.kind === 'date' ? ballots.filter((ballot) => ballot.grades?.[index] === NO) : [];
   box.className = 'decision';
-  box.replaceChildren(
+  // What does not apply comes as false, which el() leaves out but
+  // replaceChildren would write out as the word.
+  box.replaceChildren(...[
     el('span', { class: 'label' }, `${timeText(poll.closedAt)} 마감 · ${ballots.length}명 투표 · 결정`),
     el('strong', { id: 'decided' }, holiday ? `${text} · ${holiday}` : text),
     el('p', null, drawn
@@ -788,7 +790,8 @@ function renderDecision() {
         el('span', { class: 'absent-names' }, absent.map((ballot) => ballot.name).join(', ')),
         el('small', null, '이날 ✕ 못 가요로 답한 사람이에요.'))
       : el('p', { class: 'all-in' }, '투표한 사람 모두 이날 올 수 있어요.')),
-    drawn && wheelOf(tied, { winner: index }));
+    drawn && wheelOf(tied, { winner: index }),
+  ].filter(Boolean));
 }
 
 // --- Research ----------------------------------------------------------------

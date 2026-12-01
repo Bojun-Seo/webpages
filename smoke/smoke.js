@@ -306,6 +306,9 @@ const checks = {
     await page.click('#admin-close');
     await page.waitForSelector('#decision:not([hidden])');
     await spinRoulette(page);
+    if (/false|undefined/.test(await page.textContent('#decision'))) {
+      problems.push('fair-pick: the decision for a place drawn by the roulette writes out what does not apply to it');
+    }
     const picked = await page.textContent('#decided');
     await second.goto(await linkOf(page));
     await second.waitForSelector('#decided');
@@ -566,6 +569,9 @@ const checks = {
     await page.click('#admin-close');
     await page.waitForSelector('#decision:not([hidden])');
     if (!(await page.isVisible('#paradox'))) problems.push('fair-pick: a circle of majorities shows no paradox');
+    if (/false|undefined/.test(await page.textContent('#decision'))) {
+      problems.push('fair-pick: the decision for a place writes out what does not apply to it');
+    }
     const first = await page.locator('#results .result').first().textContent();
     if (!/^나결정/.test(first) || !/보르다/.test(first)) {
       problems.push(`fair-pick: the circle's pick is "${first.slice(0, 60)}"`);
