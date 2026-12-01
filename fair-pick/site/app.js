@@ -894,17 +894,26 @@ function renderResearch() {
 // When a closed poll has several options first, its maker spins a roulette
 // of them. The button in the middle sets the wheel going; pressed again,
 // it asks the API, or in links this phone, to draw one, and the wheel
-// slows from the speed it has at a steady deceleration, as friction would
-// stop it, picked within a natural range so that it comes to rest on the
-// option drawn. The moment it is pressed decides nothing, so nobody can
-// aim. Once drawn, anyone may watch the wheel land on it again.
+// slows from the speed it has as a wheel on its axle does: drag, which
+// grows with the speed, takes most of it within the first seconds, and
+// the axle's steady friction then stops it, so that it creeps past the
+// last pegs before it rests on the option drawn. How far the drag
+// outweighs the friction is picked within a natural range, and both are
+// then set so that the wheel comes to rest on that option. The moment the
+// button is pressed decides nothing, so nobody can aim. Once drawn, anyone
+// may watch the wheel land on it again.
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const WHEEL = { centre: 150, radius: 138 };
 
 // How the wheel moves, in degrees and seconds: how long it takes to get up
-// to speed, the speeds it turns at, and the shortest it takes to stop.
-const MOTION = { spinUp: 0.8, slowest: 780, fastest: 1000, stopping: 3.6, replayStopping: 2.6 };
+// to speed, the speeds it turns at, the shortest it takes to stop, how many
+// times the drag outweighs the friction as it starts to slow, how many pegs
+// a second go by, at most, when the slice under the pointer lights up, and
+// how long it rests on the option drawn before the decision shows.
+const MOTION = {
+  spinUp: 0.8, slowest: 780, fastest: 1000, stopping: 8, replayStopping: 6.5, drag: [9, 15], calm: 3, linger: 1.5,
+};
 
 const roulette = {
   // Whether a wheel is turning, which no redraw of the decision stops.
@@ -1014,24 +1023,45 @@ function wheelOf(tied, { spin = false, winner = null }) {
   }
   const wrap = el('div', { class: `wheel${winner !== null ? ' drawn' : ''}` },
     el('div', { class: 'wheel-stage' }, picture, button), live);
-  const view = { tied, key, disc, pointer, picture, button, live, angle, count };
+  const view = { tied, key, disc, slices, pointer, picture, button, live, wrap, angle, count, lit: false };
   if (spin) button.addEventListener('click', () => spinWheel(view));
   else if (winner !== null) button.addEventListener('click', () => replayWheel(view, slot));
   return wrap;
 }
 
 // Turns the wheel of `view` to `angle`, ticking the pointer as each peg
-// goes by.
+// goes by; once the wheel is slow enough to have the slice under the
+// pointer lit, the light moves on with it, and the phone, where it can,
+// gives each peg a tap.
 function turnWheel(view, angle) {
   const before = sliceAt(view.angle, view.count);
   view.angle = angle;
   view.disc.setAttribute('transform', `rotate(${angle % 360} ${WHEEL.centre} ${WHEEL.centre})`);
-  if (sliceAt(angle, view.count) !== before) {
-    view.pointer.classList.remove('tick');
-    // Reading a box restarts the tick's animation.
-    view.pointer.getBoundingClientRect();
-    view.pointer.classList.add('tick');
+  const under = sliceAt(angle, view.count);
+  if (under === before) return;
+  view.pointer.classList.remove('tick');
+  // Reading a box restarts the tick's animation.
+  view.pointer.getBoundingClientRect();
+  view.pointer.classList.add('tick');
+  if (view.lit) {
+    lightUnder(view, under);
+    navigator.vibrate?.(8);
   }
+}
+
+// Lights the slice under the pointer of `view` and dims the others, for
+// the eye to follow which one the slowing wheel is on.
+function lightUnder(view, under = sliceAt(view.angle, view.count)) {
+  view.lit = true;
+  view.wrap.classList.add('slowing');
+  for (const node of view.slices) node.classList.toggle('under', Number(node.dataset.slot) === under);
+}
+
+// Every slice as bright as the others again.
+function unlight(view) {
+  view.lit = false;
+  view.wrap.classList.remove('slowing');
+  for (const node of view.slices) node.classList.remove('under');
 }
 
 // Runs `step` on every frame, with the seconds since it started, until it
@@ -1060,28 +1090,48 @@ function spinUp(view, top, seconds) {
   }).then(() => from + (top * seconds) / 3);
 }
 
-// Slows the wheel from `speed` to rest on slice `slot`, at a steady
-// deceleration chosen to stop it there after at least `least` seconds.
+// Slows the wheel from `speed` to rest on slice `slot` after at least
+// `least` seconds. Drag, in proportion to the speed, and steady friction
+// take the speed, w' = -k w - k c, so that w(t) = (speed + c) e^(-kt) - c:
+// the drag outweighs the friction `ratio` times at the start, which makes
+// c = speed / ratio, and k is set for the wheel to stop on the slice.
+// Stopping takes ln(1 + ratio) / k seconds and turns the wheel
+// (speed / k)(1 - ln(1 + ratio) / ratio) degrees, a whole number of turns
+// more than it takes to bring the slice under the pointer. Once the pegs
+// go by at most MOTION.calm times a second, the slice under the pointer
+// is lit.
 function slowDown(view, speed, slot, least) {
   const from = view.angle;
-  const target = restingAngle(slot, view.count);
-  let travel = (((target - from) % 360) + 360) % 360;
-  while (travel < (speed * least) / 2) travel += 360;
-  const deceleration = (speed * speed) / (2 * travel);
-  const seconds = (2 * travel) / speed;
+  const [low, high] = MOTION.drag;
+  const ratio = low + Math.random() * (high - low);
+  const loss = Math.log(1 + ratio);
+  // The seconds stopping takes for each degree it turns the wheel.
+  const pace = loss / (speed * (1 - loss / ratio));
+  let travel = (((restingAngle(slot, view.count) - from) % 360) + 360) % 360;
+  while (travel * pace < least) travel += 360;
+  const seconds = travel * pace;
+  const k = loss / seconds;
+  const c = speed / ratio;
+  const calm = (MOTION.calm * 360) / view.count;
   return frames((t) => {
     const s = Math.min(t, seconds);
-    turnWheel(view, from + speed * s - (deceleration * s * s) / 2);
+    const decay = Math.exp(-k * s);
+    turnWheel(view, from + ((speed + c) / k) * (1 - decay) - c * s);
+    if (!view.lit && (speed + c) * decay - c <= calm) lightUnder(view);
     return t >= seconds;
   }).then(() => from + travel);
 }
 
 // Shows the slice the wheel came to rest on.
 function landed(view, slot) {
-  for (const node of view.disc.querySelectorAll('.slice')) node.classList.toggle('won', Number(node.dataset.slot) === slot);
+  for (const node of view.slices) node.classList.toggle('won', Number(node.dataset.slot) === slot);
   roulette.rest.set(view.key, view.angle % 360);
   view.live.textContent = `당첨: ${nameOf(view.tied[slot])}`;
   navigator.vibrate?.(40);
+}
+
+function pause(seconds) {
+  return new Promise((wait) => setTimeout(wait, seconds * 1000));
 }
 
 // The maker's spin: up to speed, round and round until the button is
@@ -1142,9 +1192,10 @@ async function spinWheel(view) {
   } else {
     await slowDown(view, speed, slot, MOTION.stopping);
   }
-  roulette.turning = false;
   if (index === null) {
     // Nothing was drawn: the wheel stops where friction takes it, and may go again.
+    unlight(view);
+    roulette.turning = false;
     button.disabled = false;
     button.textContent = '시작';
     say('wheel-message', failure?.message || '결과를 받지 못했어요. 다시 돌려 주세요.');
@@ -1153,7 +1204,10 @@ async function spinWheel(view) {
     return;
   }
   landed(view, slot);
-  if (!quick) await new Promise((wait) => setTimeout(wait, 900));
+  // The wheel rests on what it drew for a moment, left alone by any redraw,
+  // before the decision takes its place.
+  if (!quick) await pause(MOTION.linger);
+  roulette.turning = false;
   markUnsent(poll.id, 'changed');
   state.notice = `룰렛이 ${nameOf(index)}에서 멈췄어요.`;
   take(data);
@@ -1167,12 +1221,17 @@ async function replayWheel(view, slot) {
   view.button.disabled = true;
   if (reducedMotion()) {
     turnWheel(view, view.angle + 360 + (((restingAngle(slot, view.count) - view.angle) % 360) + 360) % 360);
+    landed(view, slot);
   } else {
+    // What was drawn shows again only once the wheel rests on it.
+    for (const node of view.slices) node.classList.remove('won');
     const top = MOTION.slowest;
     await spinUp(view, top, MOTION.spinUp * 0.6);
     await slowDown(view, top, slot, MOTION.replayStopping);
+    landed(view, slot);
+    await pause(MOTION.linger);
+    unlight(view);
   }
-  landed(view, slot);
   roulette.turning = false;
   view.button.disabled = false;
 }

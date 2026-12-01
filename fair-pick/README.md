@@ -130,11 +130,14 @@ to 0 for the last, so no ballot weighs more than another and nobody can rule an 
 When the rule leaves several options level, as in a perfectly even circle of three voters each
 preferring a different option, the decision puts them on a roulette, which anyone with the group
 ID and PIN spins on the API, and the maker in links. 시작 sets the wheel going; 멈춤 asks the API,
-or in links the maker's phone, to draw one of them at random, and the wheel slows from the speed it has at a
-steady deceleration, as friction would stop it, picked within a natural range so that it comes to
-rest on the option drawn. The moment 멈춤 is pressed decides nothing, so nobody can aim. One option
-is drawn for each set of options level at the top: spinning again, or reopening the poll and
-closing it on the same tie, keeps it. Anyone can then watch the wheel land on it again with 다시
+or in links the maker's phone, to draw one of them at random, and the wheel slows from the speed it
+has as a wheel on its axle does: drag, which grows with the speed, takes most of it within the first
+seconds, and the axle's steady friction then stops it, so that it creeps past the last pegs, the
+slice under the pointer lit, and comes to rest no sooner than eight seconds after 멈춤. How far the
+drag outweighs the friction is picked within a natural range, and both are then set so that the
+wheel rests on the option drawn. The moment 멈춤 is pressed decides nothing, so nobody can aim. One
+option is drawn for each set of options level at the top: spinning again, or reopening the poll
+and closing it on the same tie, keeps it. Anyone can then watch the wheel land on it again with 다시
 보기; with reduced motion asked for, the wheel turns straight to it.
 
 Until the poll closes the page shows who voted but not how, the maker included: whoever could see

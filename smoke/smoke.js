@@ -108,13 +108,20 @@ async function rankVote(page, name, order) {
   await page.waitForFunction(() => /투표했어요/.test(document.getElementById('vote-message').textContent));
 }
 
-// Spins the roulette fair-pick shows its maker for options level at the
-// top, stops it, and waits until it lands on the decision.
-async function spinRoulette(page) {
+// Spins the roulette fair-pick shows for options level at the top, stops
+// it, and waits until it lands on the decision. The wheel is to creep to a
+// stop with the slice under the pointer lit, not in fewer than seven
+// seconds from 멈춤; anything else goes to `problems`.
+async function spinRoulette(page, problems) {
   await page.click('#wheel-button');
   await page.waitForFunction(() => document.getElementById('wheel-button')?.textContent === '멈춤');
   await page.click('#wheel-button');
-  await page.waitForSelector('#decided', { timeout: 20000 });
+  const stopped = Date.now();
+  const lit = page.waitForSelector('.wheel.slowing .slice.under', { timeout: 30000 }).then(() => true, () => false);
+  await page.waitForSelector('#decided', { timeout: 30000 });
+  const seconds = (Date.now() - stopped) / 1000;
+  if (seconds < 7) problems.push(`fair-pick: the roulette stops ${seconds.toFixed(1)} seconds after 멈춤`);
+  if (!(await lit)) problems.push('fair-pick: the slowing roulette lights no slice under the pointer');
 }
 
 // The records fair-pick's API on memory keeps for research in the check
@@ -305,7 +312,7 @@ const checks = {
     await page.locator('#admin').evaluate((details) => { details.open = true; });
     await page.click('#admin-close');
     await page.waitForSelector('#decision:not([hidden])');
-    await spinRoulette(page);
+    await spinRoulette(page, problems);
     if (/false|undefined/.test(await page.textContent('#decision'))) {
       problems.push('fair-pick: the decision for a place drawn by the roulette writes out what does not apply to it');
     }
@@ -525,7 +532,7 @@ const checks = {
     }
     await member.click('#close-now');
     await member.waitForSelector('#decision:not([hidden])');
-    await spinRoulette(member);
+    await spinRoulette(member, problems);
     const drawn = await member.textContent('#decided');
     await other.close();
     await page.click('#refresh');

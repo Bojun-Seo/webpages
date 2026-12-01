@@ -538,6 +538,9 @@ button.cal-wd { color: var(--ink); text-decoration: underline dotted; text-under
 .slice-5 text { fill: var(--tone-mid-ink); }
 .slice.won path { fill: var(--accent); }
 .slice.won text { fill: var(--on-accent); }
+/* As the wheel slows, the slice under the pointer stays bright and the others dim. */
+.slice { transition: opacity 0.2s ease-out; }
+.wheel.slowing .slice:not(.under) { opacity: 0.4; }
 .rim { fill: none; stroke: var(--line); stroke-width: 5; }
 .peg { fill: var(--surface); stroke: var(--muted); stroke-width: 1.2; }
 .hub { fill: var(--surface); stroke: var(--line); stroke-width: 2; }
