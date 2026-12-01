@@ -38,6 +38,15 @@ const OPTIONAL = ['/japan-flights/data/live-fares.json'];
 // Where fair-pick is told its API is while it is checked with one.
 const FAIR_PICK_API = 'https://fair-pick-api.test';
 
+// fair-pick speaks Korean to a visitor with any sign of Korean about them
+// and English otherwise. Its checks run as a phone in Korea, but those
+// that see what a visitor elsewhere gets.
+const KOREAN = { locale: 'ko-KR', timezoneId: 'Asia/Seoul' };
+const LOCALES = {
+  '/fair-pick/?english': { locale: 'en-US', timezoneId: 'America/New_York' },
+  '/fair-pick/?kst': { locale: 'en-US', timezoneId: 'Asia/Seoul' },
+};
+
 // Serves `root` on a free port of this machine, a directory by its
 // index.html, and nothing outside it.
 function serve(root) {
@@ -77,7 +86,7 @@ async function shareLinkOf(page) {
 // Another phone, which reaches only the site, opens `link` with the group
 // ID and PIN; its script errors go to `problems`.
 async function secondPhone(page, base, link, id, pin, problems) {
-  const other = await page.context().browser().newContext({ viewport: { width: 375, height: 800 }, hasTouch: true });
+  const other = await page.context().browser().newContext({ viewport: { width: 375, height: 800 }, hasTouch: true, ...KOREAN });
   await other.route('**', (route) => (route.request().url().startsWith(base) ? route.continue() : route.abort()));
   const second = await other.newPage();
   second.on('pageerror', (error) => problems.push(`fair-pick, second phone: ${error.message}`));
@@ -177,6 +186,13 @@ const setups = {
   async '/fair-pick/?research'(context) {
     researchEnv = memoryEnv();
     await answerFairPick(context, researchEnv, { api: '', research: FAIR_PICK_API });
+  },
+  // fair-pick as a visitor outside Korea finds it, and one in Korea's time zone.
+  async '/fair-pick/?english'(context) {
+    await answerFairPick(context, memoryEnv(), { api: FAIR_PICK_API, research: FAIR_PICK_API });
+  },
+  async '/fair-pick/?kst'(context) {
+    await answerFairPick(context, memoryEnv(), { api: FAIR_PICK_API, research: FAIR_PICK_API });
   },
   // fair-pick published without an API, which the check then gives one.
   async '/fair-pick/?switch'(context) {
@@ -286,7 +302,7 @@ const checks = {
     const first = await linkOf(page);
 
     // Another phone opens the link with the group ID and PIN, and votes.
-    const other = await page.context().browser().newContext({ viewport: { width: 375, height: 800 }, hasTouch: true });
+    const other = await page.context().browser().newContext({ viewport: { width: 375, height: 800 }, hasTouch: true, ...KOREAN });
     await other.route('**', (route) => (route.request().url().startsWith(base) ? route.continue() : route.abort()));
     const second = await other.newPage();
     second.on('pageerror', (error) => problems.push(`fair-pick, second phone: ${error.message}`));
@@ -410,7 +426,7 @@ const checks = {
     if (!(await page.textContent('#recent')).includes('smoke-before')) problems.push('fair-pick: home forgets the poll kept in links');
 
     // Another phone opens its link, in links, and votes.
-    const other = await page.context().browser().newContext({ viewport: { width: 375, height: 800 }, hasTouch: true });
+    const other = await page.context().browser().newContext({ viewport: { width: 375, height: 800 }, hasTouch: true, ...KOREAN });
     await other.route('**', (route) => (route.request().url().startsWith(base) ? route.continue() : route.abort()));
     await answerFairPick(other, switchEnv, switching);
     const second = await other.newPage();
@@ -516,7 +532,7 @@ const checks = {
     // Every date is level. Another phone, with only the group ID and PIN,
     // closes the poll and spins the roulette for one, and the maker sees it.
     if (await page.isVisible('#close-row')) problems.push('fair-pick shows the maker the close button meant for the others');
-    const other = await page.context().browser().newContext({ viewport: { width: 375, height: 800 }, hasTouch: true });
+    const other = await page.context().browser().newContext({ viewport: { width: 375, height: 800 }, hasTouch: true, ...KOREAN });
     await other.route('**', (route) => (route.request().url().startsWith(base) ? route.continue() : route.abort()));
     await answerFairPick(other, serverEnv, { api: FAIR_PICK_API, research: FAIR_PICK_API });
     const member = await other.newPage();
@@ -635,6 +651,65 @@ const checks = {
     return problems;
   },
 
+  // fair-pick for a visitor with no sign of Korean about them, in English
+  // throughout: a date poll split into mornings and afternoons, made, voted
+  // on and closed. The toggle at the top right then turns the page into
+  // Korean, which the device keeps, and back.
+  async '/fair-pick/?english'(page) {
+    const problems = [];
+    page.on('dialog', (dialog) => dialog.accept());
+    const hangul = async () => (await page.evaluate(() => document.body.innerText)).match(/[가-힣]+/g) || [];
+    if (await page.evaluate(() => document.documentElement.lang) !== 'en') return ['fair-pick speaks Korean to a visitor with no sign of Korean'];
+    if (await page.textContent('#lang-toggle') !== '한국어') problems.push(`fair-pick's toggle reads "${await page.textContent('#lang-toggle')}"`);
+    const home = await hangul();
+    if (home.length !== 1 || home[0] !== '한국어') problems.push(`fair-pick's English home shows ${home.slice(0, 6).join(', ')}`);
+    await page.click('#new-link');
+    await page.waitForSelector('#picker .cal-day');
+    await page.click('#picker [data-focus="next"]');
+    await page.click('#picker [data-focus="wd:5"]');
+    await page.click('#slot-presets [data-focus="preset:1"]');
+    await page.fill('#title-input', 'Smoke dinner');
+    await page.fill('#id-input', 'smoke-english');
+    await page.fill('#pin-input', '482915');
+    await page.click('#create-submit');
+    await page.waitForSelector('#poll-body:not([hidden])');
+    // Both like the first morning and cannot come to anything else, so it is decided.
+    for (const name of ['Ann', 'Bo']) {
+      if (await page.isVisible('#vote-other')) await page.click('#vote-other');
+      await page.fill('#voter-name', name);
+      await page.locator('#ballot > li').first().locator('.tone-best').click();
+      await page.locator('#quick-fill button').last().click();
+      await page.click('#vote-submit');
+      await page.waitForFunction(() => /^Voted/.test(document.getElementById('vote-message').textContent));
+    }
+    await page.locator('#admin').evaluate((details) => { details.open = true; });
+    await page.click('#admin-close');
+    await page.waitForSelector('#decided');
+    const decided = await page.textContent('#decided');
+    if (!/^[A-Z][a-z]{2}, [A-Z][a-z]{2} \d+.* Morning/.test(decided)) problems.push(`fair-pick decides "${decided}" in English`);
+    const words = (await hangul()).filter((word) => word !== '한국어');
+    if (words.length) problems.push(`fair-pick's English poll shows ${words.slice(0, 6).join(', ')}`);
+
+    // Korean at a tap, kept on the device, and English again.
+    await page.click('#lang-toggle');
+    if (await page.textContent('#results-title') !== '결과' || await page.textContent('#lang-toggle') !== 'English') {
+      problems.push('fair-pick does not turn Korean at its toggle');
+    }
+    await page.reload();
+    await page.waitForSelector('#decided');
+    if (await page.evaluate(() => document.documentElement.lang) !== 'ko') problems.push('fair-pick forgets the language picked');
+    await page.click('#lang-toggle');
+    if (await page.textContent('#results-title') !== 'Results') problems.push('fair-pick does not turn English again at its toggle');
+    return problems;
+  },
+
+  // A browser in English, but in Korea's time zone: one sign is enough for Korean.
+  async '/fair-pick/?kst'(page) {
+    if (await page.evaluate(() => document.documentElement.lang) !== 'ko') return ['fair-pick speaks English to a visitor in Korea\'s time zone'];
+    const title = await page.textContent('#enter-title');
+    return title === '투표에 들어가기' ? [] : [`fair-pick's home in Korea's time zone reads "${title}"`];
+  },
+
   async '/sparemine/'(page) {
     const problems = [];
     const line = () => page.textContent('#oneliner');
@@ -679,7 +754,9 @@ async function main([dir]) {
   const failures = [];
   try {
     for (const [path, check] of Object.entries(checks)) {
-      const context = await browser.newContext({ viewport: { width: 375, height: 800 }, hasTouch: true });
+      const context = await browser.newContext({
+        viewport: { width: 375, height: 800 }, hasTouch: true, ...(path.startsWith('/fair-pick/') ? LOCALES[path] || KOREAN : {}),
+      });
       await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: base });
       await context.route('**', (route) => (
         route.request().url().startsWith(base) ? route.continue() : route.abort()));

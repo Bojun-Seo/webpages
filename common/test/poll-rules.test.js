@@ -61,6 +61,21 @@ test('a date poll keeps its dates sorted and turns down the past, the far future
   assert.match(checkPoll(datePoll({ options: month }), NOW).problem, /31개까지/);
 });
 
+test('a check says what is wrong in English for a page that speaks it, and in Korean otherwise', () => {
+  assert.equal(idProblem('', 'en'), 'Enter a group ID.');
+  assert.match(idProblem('abc', 'en'), /4 to 30 characters/);
+  assert.match(newPinProblem('1234', 'en'), /easy to guess/);
+  assert.match(pinProblem('12a4', 'en'), /digits only/);
+  assert.match(checkPoll(datePoll({ title: '' }), NOW, 'en').problem, /Enter a title/);
+  assert.match(checkPoll(datePoll({ options: ['2026-11-19', '2026-11-21'] }), NOW, 'en').problem, /has passed/);
+  const poll = { kind: 'date', options: [{ date: '2026-12-03' }, { date: '2026-12-04' }] };
+  assert.match(checkBallot({ name: '', grades: [2, 2] }, poll, 'en').problem, /Enter your name/);
+  // The API, which passes no language, speaks Korean as before.
+  assert.equal(idProblem(''), '그룹 ID를 넣어 주세요.');
+  assert.match(checkPoll(datePoll({ title: '' }), NOW).problem, /제목/);
+  assert.equal(DATE_GRADES.map((grade) => grade.labelEn).join('/'), 'No/If need be/Yes');
+});
+
 test('a date poll takes times on its dates, each once, in the order given', () => {
   const slotted = (options) => checkPoll(datePoll({ options }), NOW);
   const { poll } = slotted([

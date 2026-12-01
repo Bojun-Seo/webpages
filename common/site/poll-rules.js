@@ -15,10 +15,14 @@ export const KINDS = ['date', 'choice'];
 // its value. ○ says they would like that day, △ that they can come but
 // would rather not, ✕ that they cannot come.
 export const DATE_GRADES = [
-  { label: '못 가요', short: '✕', tone: 'no' },
-  { label: '되긴 해요', short: '△', tone: 'meh' },
-  { label: '좋아요', short: '○', tone: 'best' },
+  { label: '못 가요', labelEn: 'No', short: '✕', tone: 'no' },
+  { label: '되긴 해요', labelEn: 'If need be', short: '△', tone: 'meh' },
+  { label: '좋아요', labelEn: 'Yes', short: '○', tone: 'best' },
 ];
+
+// What a check below says when something is wrong: in Korean, as the API
+// says it, or in English for a page that speaks it (`lang` 'en').
+const say = (lang, ko, en) => (lang === 'en' ? en : ko);
 
 export const NO = 0;
 export const MEH = 1;
@@ -131,22 +135,27 @@ export function normalizeId(value) {
 const ID = /^[0-9a-z가-힣][0-9a-z가-힣_-]*$/u;
 
 // What is wrong with a group ID as `normalizeId` gives it, or null.
-export function idProblem(id) {
+export function idProblem(id, lang) {
   const length = lengthOf(id);
-  if (length === 0) return '그룹 ID를 넣어 주세요.';
+  if (length === 0) return say(lang, '그룹 ID를 넣어 주세요.', 'Enter a group ID.');
   if (length < LIMITS.idMin || length > LIMITS.idMax) {
-    return `그룹 ID는 ${LIMITS.idMin}~${LIMITS.idMax}자로 해 주세요.`;
+    return say(lang, `그룹 ID는 ${LIMITS.idMin}~${LIMITS.idMax}자로 해 주세요.`,
+      `Make the group ID ${LIMITS.idMin} to ${LIMITS.idMax} characters long.`);
   }
-  if (!ID.test(id)) return '그룹 ID에는 영문 소문자·숫자·한글과 -, _만 쓸 수 있고, 글자나 숫자로 시작해야 해요.';
+  if (!ID.test(id)) {
+    return say(lang, '그룹 ID에는 영문 소문자·숫자·한글과 -, _만 쓸 수 있고, 글자나 숫자로 시작해야 해요.',
+      'A group ID takes lowercase letters, digits, Hangul, - and _ only, and starts with a letter or digit.');
+  }
   return null;
 }
 
 // What is wrong with a PIN, or null.
-export function pinProblem(pin) {
-  if (typeof pin !== 'string' || pin === '') return 'PIN을 넣어 주세요.';
-  if (!/^\d+$/.test(pin)) return 'PIN은 숫자로만 넣어 주세요.';
+export function pinProblem(pin, lang) {
+  if (typeof pin !== 'string' || pin === '') return say(lang, 'PIN을 넣어 주세요.', 'Enter a PIN.');
+  if (!/^\d+$/.test(pin)) return say(lang, 'PIN은 숫자로만 넣어 주세요.', 'A PIN is digits only.');
   if (pin.length < LIMITS.pinMin || pin.length > LIMITS.pinMax) {
-    return `PIN은 숫자 ${LIMITS.pinMin}~${LIMITS.pinMax}자리로 해 주세요.`;
+    return say(lang, `PIN은 숫자 ${LIMITS.pinMin}~${LIMITS.pinMax}자리로 해 주세요.`,
+      `Make the PIN ${LIMITS.pinMin} to ${LIMITS.pinMax} digits.`);
   }
   return null;
 }
@@ -161,34 +170,40 @@ export function weakPin(pin) {
 }
 
 // The problem with a PIN chosen for a new poll, or null.
-export function newPinProblem(pin) {
-  return pinProblem(pin) || (weakPin(pin) ? '1234나 0000처럼 쉽게 맞힐 수 있는 PIN은 쓸 수 없어요.' : null);
+export function newPinProblem(pin, lang) {
+  return pinProblem(pin, lang) || (weakPin(pin)
+    ? say(lang, '1234나 0000처럼 쉽게 맞힐 수 있는 PIN은 쓸 수 없어요.', 'A PIN as easy to guess as 1234 or 0000 cannot be used.')
+    : null);
 }
 
-function checkOptions(kind, options, today) {
+function checkOptions(kind, options, today, lang) {
   const most = LIMITS.options[kind];
   if (!Array.isArray(options) || options.length < LIMITS.minOptions) {
-    return { problem: `후보를 ${LIMITS.minOptions}개 이상 넣어 주세요.` };
+    return { problem: say(lang, `후보를 ${LIMITS.minOptions}개 이상 넣어 주세요.`, `Put in at least ${LIMITS.minOptions} options.`) };
   }
   if (options.length > most) {
-    return { problem: kind === 'date' ? `후보는 날짜와 시간대를 합해 ${most}개까지 넣을 수 있어요.` : `후보는 ${most}개까지 넣을 수 있어요.` };
+    return {
+      problem: kind === 'date'
+        ? say(lang, `후보는 날짜와 시간대를 합해 ${most}개까지 넣을 수 있어요.`, `A poll takes at most ${most} options, dates and times together.`)
+        : say(lang, `후보는 ${most}개까지 넣을 수 있어요.`, `A poll takes at most ${most} options.`),
+    };
   }
   if (kind === 'date') {
     const last = addDays(today, LIMITS.dateAhead);
     const read = options.map((option) => (typeof option === 'string' ? { date: option } : option || {}));
     const dates = read.map((option) => option.date);
-    if (!dates.every(isDate)) return { problem: '날짜를 다시 골라 주세요.' };
-    if (dates.some((date) => date < today)) return { problem: '지난 날짜는 후보로 넣을 수 없어요.' };
-    if (dates.some((date) => date > last)) return { problem: '2년 안의 날짜만 넣을 수 있어요.' };
+    if (!dates.every(isDate)) return { problem: say(lang, '날짜를 다시 골라 주세요.', 'Pick the dates again.') };
+    if (dates.some((date) => date < today)) return { problem: say(lang, '지난 날짜는 후보로 넣을 수 없어요.', 'A date that has passed cannot be an option.') };
+    if (dates.some((date) => date > last)) return { problem: say(lang, '2년 안의 날짜만 넣을 수 있어요.', 'Only dates within two years can go in.') };
     if (read.some((option) => option.slot != null && typeof option.slot !== 'string')) {
-      return { problem: '시간대를 다시 정해 주세요.' };
+      return { problem: say(lang, '시간대를 다시 정해 주세요.', 'Set the times again.') };
     }
     const slots = read.map((option) => cleanText(option.slot));
     if (slots.some((slot) => lengthOf(slot) > LIMITS.slot)) {
-      return { problem: `시간대 이름은 ${LIMITS.slot}자까지 쓸 수 있어요.` };
+      return { problem: say(lang, `시간대 이름은 ${LIMITS.slot}자까지 쓸 수 있어요.`, `A time's name takes at most ${LIMITS.slot} characters.`) };
     }
     const days = [...new Set(dates)].sort();
-    if (days.length > LIMITS.dates) return { problem: `날짜는 ${LIMITS.dates}개까지 넣을 수 있어요.` };
+    if (days.length > LIMITS.dates) return { problem: say(lang, `날짜는 ${LIMITS.dates}개까지 넣을 수 있어요.`, `A poll takes at most ${LIMITS.dates} dates.`) };
     // Each date once as a whole day, or as times of it, each once, in the
     // order given.
     const kept = [];
@@ -198,22 +213,22 @@ function checkOptions(kind, options, today) {
         kept.push({ date });
         continue;
       }
-      if (times.every((slot) => slot === '')) return { problem: '같은 날짜가 두 번 들어 있어요.' };
-      if (times.includes('')) return { problem: '시간대를 나눈 날짜에 시간대 없는 후보가 섞여 있어요.' };
+      if (times.every((slot) => slot === '')) return { problem: say(lang, '같은 날짜가 두 번 들어 있어요.', 'A date is in twice.') };
+      if (times.includes('')) return { problem: say(lang, '시간대를 나눈 날짜에 시간대 없는 후보가 섞여 있어요.', 'A date split into times also has an option without one.') };
       if (new Set(times.map((slot) => slot.toLowerCase())).size !== times.length) {
-        return { problem: '한 날짜에 같은 시간대가 두 번 들어 있어요.' };
+        return { problem: say(lang, '한 날짜에 같은 시간대가 두 번 들어 있어요.', 'A date has the same time twice.') };
       }
       for (const slot of times) kept.push({ date, slot });
     }
     return { options: kept };
   }
   const labels = options.map((option) => cleanText(typeof option === 'string' ? option : option?.label));
-  if (labels.some((label) => label === '')) return { problem: '비어 있는 후보가 있어요.' };
+  if (labels.some((label) => label === '')) return { problem: say(lang, '비어 있는 후보가 있어요.', 'An option is empty.') };
   if (labels.some((label) => lengthOf(label) > LIMITS.label)) {
-    return { problem: `후보 이름은 ${LIMITS.label}자까지 쓸 수 있어요.` };
+    return { problem: say(lang, `후보 이름은 ${LIMITS.label}자까지 쓸 수 있어요.`, `An option takes at most ${LIMITS.label} characters.`) };
   }
   if (new Set(labels.map((label) => label.toLowerCase())).size !== labels.length) {
-    return { problem: '같은 후보가 두 번 들어 있어요.' };
+    return { problem: say(lang, '같은 후보가 두 번 들어 있어요.', 'An option is in twice.') };
   }
   return { options: labels.map((label) => ({ label })) };
 }
@@ -223,22 +238,22 @@ function checkOptions(kind, options, today) {
 // the times on each in the order given, text cleaned, the deadline an ISO
 // time or null, and `research: true` only
 // for a date poll whose maker asked. `now` is the time in ms.
-export function checkPoll(input, now = Date.now()) {
+export function checkPoll(input, now = Date.now(), lang = 'ko') {
   const kind = KINDS.includes(input?.kind) ? input.kind : null;
-  if (!kind) return { problem: '무엇을 정할지 골라 주세요.' };
+  if (!kind) return { problem: say(lang, '무엇을 정할지 골라 주세요.', 'Choose what is being decided.') };
   const title = cleanText(input.title);
-  if (!title) return { problem: '제목을 넣어 주세요.' };
-  if (lengthOf(title) > LIMITS.title) return { problem: `제목은 ${LIMITS.title}자까지 쓸 수 있어요.` };
+  if (!title) return { problem: say(lang, '제목을 넣어 주세요.', 'Enter a title.') };
+  if (lengthOf(title) > LIMITS.title) return { problem: say(lang, `제목은 ${LIMITS.title}자까지 쓸 수 있어요.`, `A title takes at most ${LIMITS.title} characters.`) };
   const note = cleanText(input.note, { lines: true });
-  if (lengthOf(note) > LIMITS.note) return { problem: `설명은 ${LIMITS.note}자까지 쓸 수 있어요.` };
-  const options = checkOptions(kind, input.options, koreaDate(now));
+  if (lengthOf(note) > LIMITS.note) return { problem: say(lang, `설명은 ${LIMITS.note}자까지 쓸 수 있어요.`, `A note takes at most ${LIMITS.note} characters.`) };
+  const options = checkOptions(kind, input.options, koreaDate(now), lang);
   if (options.problem) return options;
   let deadline = null;
   if (input.deadline != null && input.deadline !== '') {
     const at = typeof input.deadline === 'string' ? Date.parse(input.deadline) : Number.NaN;
-    if (Number.isNaN(at)) return { problem: '마감 시각을 다시 골라 주세요.' };
-    if (at <= now) return { problem: '마감 시각은 지금보다 뒤여야 해요.' };
-    if (at > now + LIMITS.deadlineAhead * DAY) return { problem: '마감 시각은 1년 안으로 정해 주세요.' };
+    if (Number.isNaN(at)) return { problem: say(lang, '마감 시각을 다시 골라 주세요.', 'Pick the deadline again.') };
+    if (at <= now) return { problem: say(lang, '마감 시각은 지금보다 뒤여야 해요.', 'The deadline must be later than now.') };
+    if (at > now + LIMITS.deadlineAhead * DAY) return { problem: say(lang, '마감 시각은 1년 안으로 정해 주세요.', 'Set the deadline within a year.') };
     deadline = new Date(at).toISOString();
   }
   const research = kind === 'date' && input.research === true;
@@ -249,12 +264,12 @@ export function checkPoll(input, now = Date.now()) {
 // research }, as { ballot } or { problem }: for every option in its order,
 // its grade or, for a choice, its points, and when the poll asks, the
 // voter's RESEARCH_IN or RESEARCH_OUT.
-export function checkBallot(input, poll) {
+export function checkBallot(input, poll, lang = 'ko') {
   const name = cleanText(input?.name);
-  if (!name) return { problem: '이름을 넣어 주세요. 이 투표는 기명 투표예요.' };
-  if (lengthOf(name) > LIMITS.name) return { problem: `이름은 ${LIMITS.name}자까지 쓸 수 있어요.` };
+  if (!name) return { problem: say(lang, '이름을 넣어 주세요. 이 투표는 기명 투표예요.', 'Enter your name. Votes in this poll are named.') };
+  if (lengthOf(name) > LIMITS.name) return { problem: say(lang, `이름은 ${LIMITS.name}자까지 쓸 수 있어요.`, `A name takes at most ${LIMITS.name} characters.`) };
   if (!gradesFit(poll.kind, poll.options.length, input.grades)) {
-    return { problem: poll.kind === 'date' ? '모든 후보에 답해 주세요.' : '모든 후보에 순위를 매겨 주세요.' };
+    return { problem: poll.kind === 'date' ? say(lang, '모든 후보에 답해 주세요.', 'Answer every option.') : say(lang, '모든 후보에 순위를 매겨 주세요.', 'Rank every option.') };
   }
   const research = poll.research && [RESEARCH_IN, RESEARCH_OUT].includes(input.research) ? input.research : null;
   return { ballot: { name, grades: [...input.grades], ...(research && { research }) } };

@@ -22,7 +22,15 @@ while the polls stay in links it keeps what their makers' devices send. What the
 both use, the voting rule, what a poll may hold, what it gives to research and the calendar, is in
 [`common/`](../common/).
 
-The page is in Korean.
+The page speaks Korean and English. It speaks Korean to a visitor with any one sign of Korean
+about them: a time zone of Asia/Seoul, a browser asking for Korean in any of its languages, or a
+machine that formats in a Korean locale; and English to everyone else. 한국어 or English at the
+top right switches it, and the device keeps that choice whatever the signs say. Times stay in
+Korea's time, marked KST in English, and the public holidays are named in English too. What the
+API answers stays Korean; the page puts what it says into English
+([`site/i18n.js`](site/i18n.js)), and the shared checks in
+[`common/site/poll-rules.js`](../common/site/poll-rules.js) speak either. What a maker types, a
+title, an option or a time, shows as it was typed.
 
 ## Contents
 

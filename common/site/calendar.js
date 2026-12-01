@@ -6,6 +6,11 @@
 
 export const WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토'];
 
+// The same in English, for a page that speaks it, and the months.
+export const WEEKDAYS_EN = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+export const MONTHS_EN = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September',
+  'October', 'November', 'December'];
+
 const DAY = 86400e3;
 const KOREA = 9 * 3600e3;
 
@@ -76,11 +81,22 @@ export function dayKind(iso, holidays) {
   return weekday === 0 ? 'sun' : weekday === 6 ? 'sat' : 'weekday';
 }
 
-// '12월 4일 (금)', with the year in front when it is not `thisYear`.
-export function dateLabel(iso, thisYear) {
+// '12월 4일 (금)', with the year in front when it is not `thisYear`; in
+// English (`lang` 'en'), 'Fri, Dec 4', with the year after it.
+export function dateLabel(iso, thisYear, lang = 'ko') {
   const { year, month } = monthOf(iso);
-  const text = `${month}월 ${Number(iso.slice(8, 10))}일 (${WEEKDAYS[weekdayOf(iso)]})`;
+  const day = Number(iso.slice(8, 10));
+  if (lang === 'en') {
+    const text = `${WEEKDAYS_EN[weekdayOf(iso)]}, ${MONTHS_EN[month - 1].slice(0, 3)} ${day}`;
+    return year === thisYear ? text : `${text}, ${year}`;
+  }
+  const text = `${month}월 ${day}일 (${WEEKDAYS[weekdayOf(iso)]})`;
   return year === thisYear ? text : `${year}년 ${text}`;
+}
+
+// A month as a calendar heads it: '2026년 12월', or 'December 2026'.
+export function monthLabel(year, month, lang = 'ko') {
+  return lang === 'en' ? `${MONTHS_EN[month - 1]} ${year}` : `${year}년 ${month}월`;
 }
 
 // The dates of a month on `weekday`, from `from` on.

@@ -12,8 +12,11 @@ import { API_BASE, RESEARCH_BASE } from './config.js';
 import { createClient } from './api.js';
 import { createLinkClient, payloadsIn, randomId } from './link.js';
 import {
-  WEEKDAYS, dateLabel, dayKind, holidaysThrough, isDate, koreaDate, monthOf, monthWeeks, monthsBetween, shiftMonth,
-  toggleAll, weekdayDates,
+  L, holidayName, holidayShort, lang, messageOf, plural, setLang, translateStatic,
+} from './i18n.js';
+import {
+  MONTHS_EN, WEEKDAYS, WEEKDAYS_EN, dateLabel, dayKind, holidaysThrough, isDate, koreaDate, monthLabel, monthOf, monthWeeks,
+  monthsBetween, shiftMonth, toggleAll, weekdayDates,
 } from '../common/calendar.js';
 import { $, el } from '../common/dom.js';
 import * as pollRules from '../common/poll-rules.js';
@@ -42,8 +45,12 @@ const LINKS_KEY = 'fair-pick.links';
 // How many months past this one the calendar goes.
 const MONTHS_AHEAD = 12;
 
-const KIND_NAMES = { date: '날짜 투표', choice: '장소·메뉴 투표' };
-const CHOICE_EXAMPLES = ['예: 삼겹살집', '예: 횟집', '예: 중식당'];
+// What each kind of poll is called, and examples for a choice poll's options.
+const kindName = (kind) => (kind === 'date' ? L('날짜 투표', 'date poll') : L('장소·메뉴 투표', 'place poll'));
+const choiceExamples = () => L(['예: 삼겹살집', '예: 횟집', '예: 중식당'], ['e.g. Korean BBQ', 'e.g. Sushi bar', 'e.g. Dim sum']);
+
+// The weekdays as the page speaks.
+const weekdays = () => (lang() === 'en' ? WEEKDAYS_EN : WEEKDAYS);
 
 let linkMemory = null;
 const linkStorage = {
@@ -87,7 +94,17 @@ function linksFor({ search, hash }) {
 // as do those of the pages linksFor names.
 const LINKS = !API_BASE || linksFor(location);
 
-const linkClient = () => createLinkClient({ rules: { ...pollRules, isDate }, decide, storage: linkStorage });
+// The rules the links check a poll by, saying what is wrong as the page speaks.
+const linkRules = () => ({
+  ...pollRules,
+  isDate,
+  checkPoll: (input, now) => checkPoll(input, now, lang()),
+  checkBallot: (input, poll) => checkBallot(input, poll, lang()),
+  idProblem: (id) => idProblem(id, lang()),
+  pinProblem: (pin) => pinProblem(pin, lang()),
+  newPinProblem: (pin) => newPinProblem(pin, lang()),
+});
+const linkClient = () => createLinkClient({ rules: linkRules(), decide, storage: linkStorage });
 const api = LINKS ? linkClient() : createClient(API_BASE);
 
 const pad = (n) => String(n).padStart(2, '0');
@@ -225,19 +242,26 @@ async function copyText(text, button) {
     }
     area.remove();
   }
-  button.textContent = ok ? '복사했어요' : '복사 실패';
+  button.textContent = ok ? L('복사했어요', 'Copied') : L('복사 실패', 'Copy failed');
   clearTimeout(copyTimers.get(button));
   copyTimers.set(button, setTimeout(() => {
     button.textContent = label;
   }, 1500));
 }
 
-const TIME = new Intl.DateTimeFormat('ko-KR', {
-  timeZone: 'Asia/Seoul', month: 'long', day: 'numeric', weekday: 'short', hour: 'numeric', minute: '2-digit',
-});
+// A time in Korea as the page speaks: 12월 1일 (화) 오후 2:42, or
+// Tue, Dec 1, 2:42 PM KST.
+const TIME = {
+  ko: new Intl.DateTimeFormat('ko-KR', {
+    timeZone: 'Asia/Seoul', month: 'long', day: 'numeric', weekday: 'short', hour: 'numeric', minute: '2-digit',
+  }),
+  en: new Intl.DateTimeFormat('en-US', {
+    timeZone: 'Asia/Seoul', month: 'short', day: 'numeric', weekday: 'short', hour: 'numeric', minute: '2-digit',
+  }),
+};
 
 function timeText(iso) {
-  return TIME.format(new Date(iso));
+  return lang() === 'en' ? `${TIME.en.format(new Date(iso))} KST` : TIME.ko.format(new Date(iso));
 }
 
 function thisYear() {
@@ -249,12 +273,12 @@ function thisYear() {
 function optionOf(poll, index) {
   const option = poll.options[index];
   if (poll.kind !== 'date') return { text: option.label, day: option.label, mark: '', holiday: null, slot: null };
-  const day = dateLabel(option.date, thisYear());
+  const day = dateLabel(option.date, thisYear(), lang());
   return {
     text: option.slot ? `${day} ${option.slot}` : day,
     day,
     mark: dayKind(option.date, state.holidays),
-    holiday: state.holidays[option.date] || null,
+    holiday: holidayName(state.holidays[option.date]) || null,
     slot: option.slot || null,
   };
 }
@@ -267,16 +291,23 @@ function optionNode(poll, index, tag = 'span') {
   ];
 }
 
-// What a date poll's options are called in a sentence: days, or times
-// once its dates are split into them. The two take the same particles
-// (날이, 시간이), so a sentence holds either.
-function unitOf(poll) {
-  return poll.kind === 'date' && poll.options.some((option) => option.slot) ? '시간' : '날';
+// Whether a date poll's dates are split into times.
+function isSplit(poll) {
+  return poll.kind === 'date' && poll.options.some((option) => option.slot);
 }
 
-// When, pointing at the day or the time: 이날, 이 시간에.
+// What a date poll's options are called in a sentence: days, or times
+// once its dates are split into them. In Korean the two take the same
+// particles (날이, 시간이), so a sentence holds either.
+function unitOf(poll) {
+  return isSplit(poll) ? L('시간', 'time') : L('날', 'day');
+}
+
+// When, pointing at the day or the time: 이날, 이 시간에; on this day, at
+// this time.
 function thatUnit(poll, near = '이') {
-  return unitOf(poll) === '날' ? `${near}날` : `${near} 시간에`;
+  if (lang() === 'en') return isSplit(poll) ? `at ${near === '이' ? 'this' : 'that'} time` : `on ${near === '이' ? 'this' : 'that'} day`;
+  return isSplit(poll) ? `${near} 시간에` : `${near}날`;
 }
 
 // --- Views -----------------------------------------------------------------
@@ -326,7 +357,7 @@ function renderFoot() {
 // --- Home ------------------------------------------------------------------
 
 function showHome() {
-  document.title = '모임 투표';
+  document.title = L('모임 투표', 'Group Vote');
   say('home-message', state.flash, true);
   state.flash = '';
   say('enter-message');
@@ -337,14 +368,14 @@ function showHome() {
   $('recent').replaceChildren(...entries.map(([id, entry]) => el('li', null,
     el('a', { href: `?g=${encodeURIComponent(id)}`, 'data-nav': true },
       el('strong', null, entry.title || id),
-      el('span', null, `${KIND_NAMES[entry.kind] || '투표'} · ${id}`)))));
+      el('span', null, `${entry.kind ? kindName(entry.kind) : L('투표', 'poll')} · ${id}`)))));
 }
 
 async function onEnter(event) {
   event.preventDefault();
   const id = normalizeId($('enter-id').value);
   const pin = $('enter-pin').value.trim();
-  const problem = idProblem(id) || pinProblem(pin);
+  const problem = idProblem(id, lang()) || pinProblem(pin, lang());
   if (problem) {
     say('enter-message', problem);
     return;
@@ -359,7 +390,7 @@ async function onEnter(event) {
       take(data);
       navigate(`?g=${encodeURIComponent(id)}`);
     } catch (error) {
-      say('enter-message', error.message);
+      say('enter-message', messageOf(error.message));
     }
   });
 }
@@ -367,7 +398,7 @@ async function onEnter(event) {
 // --- A new poll ------------------------------------------------------------
 
 function showCreate() {
-  document.title = '새 투표 · 모임 투표';
+  document.title = L('새 투표 · 모임 투표', 'New poll · Group Vote');
   state.today = koreaDate();
   for (const date of [...state.picked]) if (date < state.today) dropDate(date);
   const first = monthOf(state.today);
@@ -402,7 +433,7 @@ function moveMonth(step) {
 
 function pickDates(next) {
   if (next.size > LIMITS.dates) {
-    say('create-message', `날짜는 ${LIMITS.dates}개까지 고를 수 있어요.`);
+    say('create-message', L(`날짜는 ${LIMITS.dates}개까지 고를 수 있어요.`, `Pick at most ${LIMITS.dates} dates.`));
     return;
   }
   say('create-message');
@@ -427,10 +458,6 @@ function pickDate(iso) {
   pickDates(next);
 }
 
-// The short name a holiday goes by in a calendar cell.
-function shortHoliday(name) {
-  return name.replace(' 대체공휴일', ' 대체').replace(' 연휴', '');
-}
 
 function renderPicker() {
   const at = state.month;
@@ -438,23 +465,24 @@ function renderPicker() {
   const prefix = `${at.year}-${pad(at.month)}`;
   const head = el('div', { class: 'cal-head' },
     el('button', {
-      type: 'button', class: 'cal-nav', 'aria-label': '이전 달', 'data-focus': 'prev', disabled: offset <= 0,
+      type: 'button', class: 'cal-nav', 'aria-label': L('이전 달', 'Previous month'), 'data-focus': 'prev', disabled: offset <= 0,
       onclick: () => moveMonth(-1),
     }, '‹'),
-    el('strong', { 'aria-live': 'polite' }, `${at.year}년 ${at.month}월`),
+    el('strong', { 'aria-live': 'polite' }, monthLabel(at.year, at.month, lang())),
     el('button', {
-      type: 'button', class: 'cal-nav', 'aria-label': '다음 달', 'data-focus': 'next', disabled: offset >= MONTHS_AHEAD,
+      type: 'button', class: 'cal-nav', 'aria-label': L('다음 달', 'Next month'), 'data-focus': 'next', disabled: offset >= MONTHS_AHEAD,
       onclick: () => moveMonth(1),
     }, '›'));
 
-  const weekdays = WEEKDAYS.map((name, weekday) => {
+  const heads = weekdays().map((name, weekday) => {
     const cls = `cal-wd${weekday === 0 ? ' sun' : weekday === 6 ? ' sat' : ''}`;
     const dates = weekdayDates(at.year, at.month, weekday, state.today);
     if (dates.length === 0) return el('span', { class: cls }, name);
     const all = dates.every((date) => state.picked.has(date));
     return el('button', {
       type: 'button', class: cls, 'data-focus': `wd:${weekday}`,
-      'aria-label': `${at.month}월의 ${name}요일 ${all ? '모두 빼기' : '모두 고르기'}`,
+      'aria-label': L(`${at.month}월의 ${name}요일 ${all ? '모두 빼기' : '모두 고르기'}`,
+        `${all ? 'Take out' : 'Pick'} every ${name} of ${monthLabel(at.year, at.month, 'en')}`),
       onclick: () => pickDates(toggleAll(state.picked, dates)),
     }, name);
   });
@@ -467,51 +495,71 @@ function renderPicker() {
       type: 'button',
       class: `cal-day ${dayKind(iso, state.holidays)}${picked ? ' picked' : ''}${iso === state.today ? ' today' : ''}`,
       'aria-pressed': String(picked),
-      'aria-label': `${dateLabel(iso, 0)}${holiday ? `, ${holiday}` : ''}${iso === state.today ? ', 오늘' : ''}`,
+      'aria-label': `${dateLabel(iso, 0, lang())}${holiday ? `, ${holidayName(holiday)}` : ''}${iso === state.today ? L(', 오늘', ', today') : ''}`,
       'data-focus': iso,
       'data-date': iso,
       disabled: iso < state.today,
       onclick: () => pickDate(iso),
     }, el('span', { class: 'day-num' }, String(Number(iso.slice(8)))),
-    holiday && el('span', { class: 'day-note', 'aria-hidden': 'true' }, shortHoliday(holiday)));
+    holiday && el('span', { class: 'day-note', 'aria-hidden': 'true' }, holidayShort(holiday)));
   });
 
   const holidays = Object.entries(state.holidays).filter(([date]) => date.startsWith(prefix));
   const unknown = state.through !== null && `${prefix}-01` > state.through;
+  const dayOf = (date) => L(`${Number(date.slice(8))}일`, `${MONTHS_EN[at.month - 1].slice(0, 3)} ${Number(date.slice(8))}`);
   const note = holidays.length
-    ? el('p', { class: 'cal-holidays' }, '이 달의 공휴일: ', holidays.map(([date, name], i) => [
-      i ? ', ' : '', el('b', null, `${Number(date.slice(8))}일`), ` ${name}`]))
-    : unknown && el('p', { class: 'cal-holidays' }, '이 달의 공휴일은 아직 발표되지 않아 표시하지 않았어요.');
-  $('picker').replaceChildren(head, el('div', { class: 'cal-grid' }, weekdays, days), note || '');
+    ? el('p', { class: 'cal-holidays' }, L('이 달의 공휴일: ', 'Public holidays this month: '), holidays.map(([date, name], i) => [
+      i ? ', ' : '', el('b', null, dayOf(date)), ` ${holidayName(name)}`]))
+    : unknown && el('p', { class: 'cal-holidays' }, L('이 달의 공휴일은 아직 발표되지 않아 표시하지 않았어요.',
+      'The public holidays of this month are not out yet, so none are shown.'));
+  $('picker').replaceChildren(head, el('div', { class: 'cal-grid' }, heads, days), note || '');
 }
 
 // --- Times on the dates of a new poll ---------------------------------------
 
-// What every date may be split into at once: nothing, the day in halves or
-// by its meals; or hours picked from a grid, 8시 to 22시.
-const SLOT_PRESETS = [
+// What every date may be split into at once, as the page speaks: nothing,
+// the day in halves or by its meals; or hours picked from a grid, 8시 to
+// 22시, or 8 AM to 10 PM.
+const slotPresets = () => L([
   ['날짜만', []],
   ['오전·오후', ['오전', '오후']],
   ['아침·점심·저녁', ['아침', '점심', '저녁']],
-];
-const HOURS = Array.from({ length: 15 }, (_, i) => `${i + 8}시`);
+], [
+  ['Dates only', []],
+  ['Morning · Afternoon', ['Morning', 'Afternoon']],
+  ['Breakfast · Lunch · Dinner', ['Breakfast', 'Lunch', 'Dinner']],
+]);
+const hours = () => Array.from({ length: 15 }, (_, i) => {
+  const hour = i + 8;
+  return L(`${hour}시`, `${hour > 12 ? hour - 12 : hour} ${hour < 12 ? 'AM' : 'PM'}`);
+});
 
 // What two names of a time compare as, as poll-rules.js compares them.
 const slotKey = (slot) => cleanText(slot).toLowerCase();
 
 // The hour a part of the day stands for, when it is named alone.
-const DAY_PARTS = { 새벽: 4, 아침: 8, 오전: 10, 브런치: 11, 점심: 12, 낮: 13, 오후: 15, 저녁: 18, 밤: 21 };
+const DAY_PARTS = {
+  새벽: 4, 아침: 8, 오전: 10, 브런치: 11, 점심: 12, 낮: 13, 오후: 15, 저녁: 18, 밤: 21,
+  dawn: 5, breakfast: 8, morning: 10, brunch: 11, noon: 12, lunch: 12, afternoon: 15, evening: 18, dinner: 19, night: 21,
+};
 
 // The minutes after midnight a time's name stands for, or null when it
-// names none: 19:30, 13시, 7시 반, 오후 2시, 저녁 7시, 점심. An hour from 1
-// to 7 alone is taken for the afternoon, as a dinner at 7 is at 19:00.
+// names none: 19:30, 13시, 7시 반, 오후 2시, 저녁 7시, 점심, 7 PM, 7:30pm,
+// lunch. An hour from 1 to 7 alone, in Korean, is taken for the
+// afternoon, as a dinner at 7 is at 19:00.
 function minuteOf(slot) {
-  const text = slot.replace(/\s+/g, '');
-  if (text in DAY_PARTS) return DAY_PARTS[text] * 60;
+  const text = slot.replace(/\s+/g, '').toLowerCase();
+  if (Object.hasOwn(DAY_PARTS, text)) return DAY_PARTS[text] * 60;
   const clock = /^(\d{1,2}):(\d{2})$/.exec(text);
   if (clock) {
     const [hour, minute] = [Number(clock[1]), Number(clock[2])];
     return hour < 24 && minute < 60 ? hour * 60 + minute : null;
+  }
+  const english = /^(\d{1,2})(?::(\d{2}))?(am|pm)$/.exec(text);
+  if (english) {
+    const [hour, minute] = [Number(english[1]), Number(english[2] || 0)];
+    if (hour < 1 || hour > 12 || minute >= 60) return null;
+    return ((hour % 12) + (english[3] === 'pm' ? 12 : 0)) * 60 + minute;
   }
   const said = /^(새벽|아침|오전|점심|낮|오후|저녁|밤)?(\d{1,2})시(?:(\d{1,2})분|(반))?$/.exec(text);
   if (!said) return null;
@@ -558,7 +606,7 @@ function newSlot(value, where) {
   const slot = cleanText(value);
   if (!slot) return null;
   if (lengthOf(slot) > LIMITS.slot) {
-    say(where, `시간대 이름은 ${LIMITS.slot}자까지 쓸 수 있어요.`);
+    say(where, L(`시간대 이름은 ${LIMITS.slot}자까지 쓸 수 있어요.`, `A time's name takes at most ${LIMITS.slot} characters.`));
     return null;
   }
   return slot;
@@ -583,7 +631,7 @@ function addSlot(value) {
   if (!slot) return false;
   const key = slotKey(slot);
   if (state.slots.some((other) => slotKey(other) === key)) {
-    say('slot-message', '이미 있는 시간대예요.');
+    say('slot-message', L('이미 있는 시간대예요.', 'That time is already there.'));
     return false;
   }
   for (const [date, own] of state.ownSlots) state.ownSlots.set(date, own.filter((other) => slotKey(other) !== key));
@@ -624,7 +672,7 @@ function addOwnSlot(date, value) {
   } else {
     const own = state.ownSlots.get(date) || [];
     if (own.some((other) => slotKey(other) === key)) {
-      say('slot-message', '그날에 이미 있는 시간대예요.');
+      say('slot-message', L('그날에 이미 있는 시간대예요.', 'That date has that time already.'));
       return false;
     }
     state.ownSlots.set(date, [...own, slot]);
@@ -661,7 +709,7 @@ function addTypedSlot() {
 
 function renderSlots() {
   const keys = state.slots.map(slotKey).join('|');
-  const presets = SLOT_PRESETS.map(([name, slots], i) => el('button', {
+  const presets = slotPresets().map(([name, slots], i) => el('button', {
     type: 'button', class: 'act', 'data-focus': `preset:${i}`,
     'aria-pressed': String(!state.hours && keys === slots.map(slotKey).join('|')),
     onclick: () => setSlots(slots),
@@ -671,16 +719,16 @@ function renderSlots() {
     'aria-expanded': String(state.hours), 'aria-controls': 'slot-hours',
     onclick: () => {
       // The grid starts from no hours, unless every time is one of its hours already.
-      if (!state.hours && !state.slots.every((slot) => HOURS.includes(slot))) setSlots([], { hours: true });
+      if (!state.hours && !state.slots.every((slot) => hours().includes(slot))) setSlots([], { hours: true });
       else {
         state.hours = !state.hours;
         renderSlots();
       }
     },
-  }, '시각 고르기'));
+  }, L('시각 고르기', 'Pick hours')));
   keepFocus($('slot-presets'), () => $('slot-presets').replaceChildren(...presets));
   $('slot-hours').hidden = !state.hours;
-  keepFocus($('slot-hours'), () => $('slot-hours').replaceChildren(...HOURS.map((hour) => {
+  keepFocus($('slot-hours'), () => $('slot-hours').replaceChildren(...hours().map((hour) => {
     const on = state.slots.includes(hour);
     return el('button', {
       type: 'button', class: 'hour', 'data-focus': `hour:${hour}`, 'aria-pressed': String(on),
@@ -690,13 +738,13 @@ function renderSlots() {
   $('slot-list').hidden = state.slots.length === 0;
   keepFocus($('slot-list'), () => $('slot-list').replaceChildren(
     ...state.slots.map((slot) => el('li', null, el('button', {
-      type: 'button', 'data-focus': `slot:${slotKey(slot)}`, 'aria-label': `모든 날짜에서 ${slot} 빼기`,
+      type: 'button', 'data-focus': `slot:${slotKey(slot)}`, 'aria-label': L(`모든 날짜에서 ${slot} 빼기`, `Take ${slot} off every date`),
       onclick: () => removeSlot(slot),
     }, slot, el('span', { class: 'x', 'aria-hidden': 'true' }, '×')))),
     el('li', { class: 'slot-clear' }, el('button', {
-      type: 'button', 'data-focus': 'slot:clear', 'aria-label': '모든 날짜에서 이 시간대들을 한 번에 빼기',
+      type: 'button', 'data-focus': 'slot:clear', 'aria-label': L('모든 날짜에서 이 시간대들을 한 번에 빼기', 'Take all these times off every date at once'),
       onclick: clearSlots,
-    }, '모두 빼기'))), () => $('slot-input'));
+    }, L('모두 빼기', 'Remove all')))), () => $('slot-input'));
   renderPicked();
 }
 
@@ -718,11 +766,12 @@ function renderPicked() {
   const split = slotted();
   const count = state.kind === 'date' ? dateOptions().length : 0;
   const over = count > LIMITS.options.date;
-  let said = '아직 고른 날짜가 없어요.';
-  if (dates.length && !split) said = `${dates.length}개 골랐어요. (최대 ${LIMITS.dates}개)`;
+  let said = L('아직 고른 날짜가 없어요.', 'No dates picked yet.');
+  if (dates.length && !split) said = L(`${dates.length}개 골랐어요. (최대 ${LIMITS.dates}개)`, `${plural(dates.length, 'date')} picked (at most ${LIMITS.dates}).`);
   else if (dates.length) {
-    said = `날짜 ${dates.length}개, 후보 ${count}개예요. (후보는 최대 ${LIMITS.options.date}개)`;
-    if (over) said += ' 날짜나 시간대를 줄여 주세요.';
+    said = L(`날짜 ${dates.length}개, 후보 ${count}개예요. (후보는 최대 ${LIMITS.options.date}개)`,
+      `${plural(dates.length, 'date')}, ${plural(count, 'option')} (at most ${LIMITS.options.date} options).`);
+    if (over) said += L(' 날짜나 시간대를 줄여 주세요.', ' Take out some dates or times.');
   }
   $('picked-count').textContent = said;
   $('picked-count').classList.toggle('over', over);
@@ -739,76 +788,76 @@ function renderPicked() {
   if (!split) {
     list.replaceChildren(...dates.map((iso, i) => el('li', null,
       el('button', {
-        type: 'button', 'data-focus': `chip:${iso}`, 'aria-label': `${dateLabel(iso, 0)} 빼기`, onclick: drop(iso, i),
-      }, el('span', { class: dayKind(iso, state.holidays) }, dateLabel(iso, thisYear())),
+        type: 'button', 'data-focus': `chip:${iso}`, 'aria-label': L(`${dateLabel(iso, 0)} 빼기`, `Take out ${dateLabel(iso, 0, 'en')}`), onclick: drop(iso, i),
+      }, el('span', { class: dayKind(iso, state.holidays) }, dateLabel(iso, thisYear(), lang())),
       el('span', { class: 'x', 'aria-hidden': 'true' }, '×')))));
     return;
   }
   list.replaceChildren(...dates.map((iso, i) => {
-    const label = dateLabel(iso, 0);
+    const label = dateLabel(iso, 0, lang());
     const off = state.slotsOff.get(iso);
     const own = state.ownSlots.get(iso) || [];
     const toggles = state.slots.map((slot) => {
       const on = !off?.has(slotKey(slot));
       return el('button', {
         type: 'button', class: 'slot-toggle', 'aria-pressed': String(on), 'data-focus': `ds:${iso}:${slotKey(slot)}`,
-        'aria-label': `${label} ${slot} ${on ? '빼기' : '넣기'}`,
+        'aria-label': L(`${label} ${slot} ${on ? '빼기' : '넣기'}`, `${on ? 'Leave out' : 'Take back'} ${slot} on ${label}`),
         onclick: () => toggleDateSlot(iso, slot),
       }, slot);
     });
     const mine = own.map((slot) => el('button', {
       type: 'button', class: 'slot-toggle own', 'aria-pressed': 'true', 'data-focus': `own:${iso}:${slotKey(slot)}`,
-      'aria-label': `${label} ${slot} 빼기`,
+      'aria-label': L(`${label} ${slot} 빼기`, `Take ${slot} off ${label}`),
       onclick: () => removeOwnSlot(iso, slot),
     }, slot, el('span', { class: 'x', 'aria-hidden': 'true' }, '×')));
     const adding = state.addingSlot === iso;
     const input = adding && el('input', {
       type: 'text', class: 'own-slot', maxlength: LIMITS.slot, autocomplete: 'off', enterkeyhint: 'done',
-      placeholder: '예: 19시', 'aria-label': `${label}에만 더할 시간대`, 'data-focus': `in:${iso}`,
+      placeholder: L('예: 19시', 'e.g. 7 PM'), 'aria-label': L(`${label}에만 더할 시간대`, `A time for ${label} alone`), 'data-focus': `in:${iso}`,
       onkeydown: (event) => onSlotKey(event, () => addOwnSlot(iso, event.currentTarget.value)),
     });
     const whole = slotsOf(iso).length === 0;
-    const holiday = state.holidays[iso];
+    const holiday = holidayName(state.holidays[iso]);
     return el('li', { class: 'slot-day' },
       el('div', { class: 'slot-day-head' },
-        el('span', { class: `day ${dayKind(iso, state.holidays)}` }, dateLabel(iso, thisYear())),
+        el('span', { class: `day ${dayKind(iso, state.holidays)}` }, dateLabel(iso, thisYear(), lang())),
         holiday && el('span', { class: 'tag holiday' }, holiday),
-        whole && el('span', { class: 'fine' }, '하루 전체'),
+        whole && el('span', { class: 'fine' }, L('하루 전체', 'whole day')),
         el('button', {
-          type: 'button', class: 'day-x', 'data-focus': `chip:${iso}`, 'aria-label': `${label} 빼기`, onclick: drop(iso, i),
+          type: 'button', class: 'day-x', 'data-focus': `chip:${iso}`, 'aria-label': L(`${label} 빼기`, `Take out ${label}`), onclick: drop(iso, i),
         }, '×')),
       el('div', { class: 'slot-toggles' }, toggles, mine, !adding && el('button', {
-        type: 'button', class: 'slot-more', 'data-focus': `more:${iso}`, 'aria-label': `${label}에만 시간대 더하기`,
+        type: 'button', class: 'slot-more', 'data-focus': `more:${iso}`, 'aria-label': L(`${label}에만 시간대 더하기`, `Add a time to ${label} alone`),
         onclick: () => {
           state.addingSlot = iso;
           renderPicked();
           list.querySelector(`[data-focus="in:${iso}"]`)?.focus();
         },
-      }, '+ 이날만')),
+      }, L('+ 이날만', '+ This day only'))),
       adding && el('div', { class: 'slot-add' }, input, el('button', {
         type: 'button', class: 'ghost', onclick: () => addOwnSlot(iso, input.value),
-      }, '더하기')));
+      }, L('더하기', 'Add'))));
   }));
 }
 
 function renderChoices() {
   $('choice-list').replaceChildren(...state.choices.map((value, i) => el('li', null,
     el('input', {
-      type: 'text', value, maxlength: LIMITS.label, placeholder: CHOICE_EXAMPLES[i] || '후보', autocomplete: 'off',
-      'aria-label': `후보 ${i + 1}`, 'data-focus': `choice:${i}`,
+      type: 'text', value, maxlength: LIMITS.label, placeholder: choiceExamples()[i] || L('후보', 'Option'), autocomplete: 'off',
+      'aria-label': L(`후보 ${i + 1}`, `Option ${i + 1}`), 'data-focus': `choice:${i}`,
       oninput: (event) => {
         state.choices[i] = event.target.value;
       },
     }),
     el('button', {
-      type: 'button', class: 'ghost remove', 'aria-label': `후보 ${i + 1} 빼기`,
+      type: 'button', class: 'ghost remove', 'aria-label': L(`후보 ${i + 1} 빼기`, `Take out option ${i + 1}`),
       disabled: state.choices.length <= LIMITS.minOptions,
       onclick: () => {
         state.choices.splice(i, 1);
         renderChoices();
         $('choice-list').querySelector(`[data-focus="choice:${Math.min(i, state.choices.length - 1)}"]`)?.focus();
       },
-    }, '빼기'))));
+    }, L('빼기', 'Remove')))));
   $('add-choice').disabled = state.choices.length >= LIMITS.options.choice;
 }
 
@@ -856,9 +905,10 @@ async function onCreate(event) {
   };
   const id = normalizeId($('id-input').value);
   const pin = $('pin-input').value.trim();
-  const problem = checkPoll(input).problem || idProblem(id) || newPinProblem(pin)
+  const problem = checkPoll(input, Date.now(), lang()).problem || idProblem(id, lang()) || newPinProblem(pin, lang())
     // Its pages would open the poll this device keeps in links.
-    || (!LINKS && keptInLinks(id) && '이 기기에 같은 그룹 ID의 투표가 있어요. 다른 ID를 정해 주세요.');
+    || (!LINKS && keptInLinks(id) && L('이 기기에 같은 그룹 ID의 투표가 있어요. 다른 ID를 정해 주세요.',
+      'This device has a poll under that group ID. Choose another ID.'));
   if (problem) {
     say('create-message', problem);
     return;
@@ -876,7 +926,7 @@ async function onCreate(event) {
       resetCreate();
       navigate(`?g=${encodeURIComponent(data.poll.id)}`);
     } catch (error) {
-      say('create-message', error.message);
+      say('create-message', messageOf(error.message));
       if (error.body?.field === 'id') $('id-input').focus();
       else if (error.body?.field === 'pin') $('pin-input').focus();
     }
@@ -911,9 +961,9 @@ function showPoll(id) {
     showJoin();
     return;
   }
-  const problem = idProblem(id);
+  const problem = idProblem(id, lang());
   if (problem) {
-    $('poll-title').textContent = '없는 투표 주소예요';
+    $('poll-title').textContent = L('없는 투표 주소예요', 'No such poll address');
     $('gate-form').hidden = true;
     $('poll-body').hidden = true;
     say('poll-message', problem);
@@ -921,7 +971,7 @@ function showPoll(id) {
   }
   const entry = entryOf(id);
   $('poll-title').textContent = entry?.title || id;
-  document.title = `${entry?.title || id} · 모임 투표`;
+  document.title = `${entry?.title || id} · ${L('모임 투표', 'Group Vote')}`;
   if (!entry?.token && !entry?.adminKey) {
     if (LINKS) missing();
     else showGate();
@@ -944,13 +994,14 @@ function showGate(message = '', { askId = false } = {}) {
   $('gate-form').hidden = false;
   $('poll-body').hidden = true;
   $('gate-id-field').hidden = !askId;
-  $('gate-title').textContent = askId ? '그룹 ID와 PIN을 넣고 열기' : 'PIN을 넣고 들어가기';
+  $('gate-title').textContent = askId ? L('그룹 ID와 PIN을 넣고 열기', 'Open with the group ID and PIN') : L('PIN을 넣고 들어가기', 'Enter with the PIN');
   $('gate-pin').value = '';
   say('gate-message', message);
 }
 
 // In link mode, a poll this device does not keep: only a link brings it.
-function missing(message = '이 기기에 없는 투표예요. 단톡방에서 받은 투표 링크를 열어 주세요.') {
+function missing(message = L('이 기기에 없는 투표예요. 단톡방에서 받은 투표 링크를 열어 주세요.',
+  "This device does not have this poll. Open the poll's link from the group chat.")) {
   $('gate-form').hidden = true;
   $('poll-body').hidden = true;
   say('poll-message', message);
@@ -958,10 +1009,10 @@ function missing(message = '이 기기에 없는 투표예요. 단톡방에서 �
 
 // A link's poll new to this device, which its group ID and PIN open.
 function showJoin() {
-  document.title = '받은 투표 열기 · 모임 투표';
-  $('poll-title').textContent = '받은 투표 열기';
+  document.title = L('받은 투표 열기 · 모임 투표', 'Open a poll you received · Group Vote');
+  $('poll-title').textContent = L('받은 투표 열기', 'Open a poll you received');
   if (state.pending) showGate('', { askId: true });
-  else missing('받은 투표 링크를 다시 열어 주세요.');
+  else missing(L('받은 투표 링크를 다시 열어 주세요.', 'Open the poll link you received again.'));
 }
 
 // After an answer that the poll is gone or the token no longer opens it.
@@ -970,8 +1021,8 @@ function signedOut(error) {
   state.poll = null;
   state.draft = null;
   renderFoot();
-  if (LINKS) missing(error.message);
-  else showGate(error.message);
+  if (LINKS) missing(messageOf(error.message));
+  else showGate(messageOf(error.message));
 }
 
 async function onGate(event) {
@@ -979,7 +1030,7 @@ async function onGate(event) {
   const joining = LINKS && state.route.join;
   const id = joining ? normalizeId($('gate-id').value) : state.route.id;
   const pin = $('gate-pin').value.trim();
-  const problem = (joining && idProblem(id)) || pinProblem(pin);
+  const problem = (joining && idProblem(id, lang())) || pinProblem(pin, lang());
   if (problem) {
     say('gate-message', problem);
     return;
@@ -998,17 +1049,18 @@ async function onGate(event) {
         return;
       }
       state.pending = null;
-      state.notice = '투표를 열었어요. 이름을 걸고 투표한 뒤, 나오는 링크를 단톡방에 올려 주세요.';
+      state.notice = L('투표를 열었어요. 이름을 걸고 투표한 뒤, 나오는 링크를 단톡방에 올려 주세요.',
+        'The poll is open. Vote under your name, then post the link you get in the group chat.');
       navigate(`?g=${encodeURIComponent(pollId)}`, { replace: true });
     } catch (error) {
-      say('gate-message', error.message);
+      say('gate-message', messageOf(error.message));
     }
   });
 }
 
 async function refresh() {
   const { id } = state.route;
-  if (!state.poll) $('poll-status').textContent = '불러오는 중…';
+  if (!state.poll) $('poll-status').textContent = L('불러오는 중…', 'Loading…');
   try {
     const data = await api.load(id, authOf(entryOf(id)));
     if (state.route.view !== 'poll' || state.route.id !== id) return;
@@ -1021,7 +1073,7 @@ async function refresh() {
       return;
     }
     if (!state.poll) $('poll-status').textContent = '';
-    say('poll-message', error.message);
+    say('poll-message', messageOf(error.message));
   }
 }
 
@@ -1056,16 +1108,17 @@ function renderPoll({ quiet = false } = {}) {
 
 function renderHeader() {
   const { poll, ballots } = state;
-  document.title = `${poll.title} · 모임 투표`;
-  $('poll-kind').textContent = ` · ${KIND_NAMES[poll.kind]}`;
+  document.title = `${poll.title} · ${L('모임 투표', 'Group Vote')}`;
+  $('poll-kind').textContent = ` · ${kindName(poll.kind)}`;
   $('poll-id').textContent = poll.id;
   $('poll-title').textContent = poll.title;
   $('poll-note').textContent = poll.note;
   $('poll-note').hidden = !poll.note;
-  const bits = [`${ballots.length}명 투표`];
-  if (poll.closedAt) bits.unshift('마감됨');
-  else if (poll.deadline) bits.push(`${timeText(poll.deadline)} 마감`);
-  else bits.push(LINKS ? '만든 사람이 마감할 때까지' : '누군가 마감할 때까지');
+  const bits = [L(`${ballots.length}명 투표`, plural(ballots.length, 'vote'))];
+  if (poll.closedAt) bits.unshift(L('마감됨', 'Closed'));
+  else if (poll.deadline) bits.push(L(`${timeText(poll.deadline)} 마감`, `closes ${timeText(poll.deadline)}`));
+  else if (LINKS) bits.push(L('만든 사람이 마감할 때까지', 'until its maker closes it'));
+  else bits.push(L('누군가 마감할 때까지', 'until someone closes it'));
   $('poll-status').textContent = bits.join(' · ');
 }
 
@@ -1079,8 +1132,8 @@ function renderDecision() {
   if (!poll.decision) {
     box.className = 'decision none';
     box.replaceChildren(
-      el('span', { class: 'label' }, `${timeText(poll.closedAt)} 마감`),
-      el('p', null, '아무도 투표하지 않은 채 마감되어 정하지 못했어요.'));
+      el('span', { class: 'label' }, L(`${timeText(poll.closedAt)} 마감`, `Closed ${timeText(poll.closedAt)}`)),
+      el('p', null, L('아무도 투표하지 않은 채 마감되어 정하지 못했어요.', 'It closed with no votes, so nothing was decided.')));
     return;
   }
   const { index, tied, drawn, pending } = poll.decision;
@@ -1090,11 +1143,14 @@ function renderDecision() {
     const spins = !LINKS || Boolean(entryOf(poll.id)?.adminKey);
     box.className = 'decision none';
     box.replaceChildren(
-      el('span', { class: 'label' }, `${timeText(poll.closedAt)} 마감 · ${ballots.length}명 투표`),
-      el('strong', null, `공동 1위 ${tied.length}개`),
+      el('span', { class: 'label' }, L(`${timeText(poll.closedAt)} 마감 · ${ballots.length}명 투표`,
+        `Closed ${timeText(poll.closedAt)} · ${plural(ballots.length, 'vote')}`)),
+      el('strong', null, L(`공동 1위 ${tied.length}개`, `${tied.length} tied for first`)),
       el('p', null, spins
-        ? '가운데 시작을 누르면 룰렛이 돌고, 멈춤을 누르면 그때 속도에서 서서히 멈추며 하나가 뽑혀요. 한 번 뽑힌 결과는 바뀌지 않아요.'
-        : '투표를 만든 사람이 공동 1위를 룰렛에 올려 돌리면 정해져요.'),
+        ? L('가운데 시작을 누르면 룰렛이 돌고, 멈춤을 누르면 그때 속도에서 서서히 멈추며 하나가 뽑혀요. 한 번 뽑힌 결과는 바뀌지 않아요.',
+          'Press Start in the middle to spin the roulette, and Stop to have it slow down from that speed until it draws one. A draw never changes.')
+        : L('투표를 만든 사람이 공동 1위를 룰렛에 올려 돌리면 정해져요.',
+          "It is settled when the poll's maker spins a roulette of the options tied for first.")),
       wheelOf(tied, { spin: spins }),
       el('p', { class: 'message', id: 'wheel-message', role: 'alert' }));
     return;
@@ -1108,17 +1164,18 @@ function renderDecision() {
   // What does not apply comes as false, which el() leaves out but
   // replaceChildren would write out as the word.
   box.replaceChildren(...[
-    el('span', { class: 'label' }, `${timeText(poll.closedAt)} 마감 · ${ballots.length}명 투표 · 결정`),
+    el('span', { class: 'label' }, L(`${timeText(poll.closedAt)} 마감 · ${ballots.length}명 투표 · 결정`,
+      `Closed ${timeText(poll.closedAt)} · ${plural(ballots.length, 'vote')} · decided`)),
     el('strong', { id: 'decided' }, holiday ? `${text} · ${holiday}` : text),
     el('p', null, drawn
-      ? `공동 1위 ${tied.length}개를 룰렛에 올려 뽑았어요.`
+      ? L(`공동 1위 ${tied.length}개를 룰렛에 올려 뽑았어요.`, `Drawn by the roulette from the ${tied.length} tied for first.`)
       : reason(picked, index)),
     poll.kind === 'date' && (absent.length > 0
       ? el('div', { class: 'absent', id: 'absent' },
-        el('span', { class: 'absent-head' }, `불참 ${absent.length}명`),
+        el('span', { class: 'absent-head' }, L(`불참 ${absent.length}명`, `${absent.length} absent`)),
         el('span', { class: 'absent-names' }, absent.map((ballot) => ballot.name).join(', ')),
-        el('small', null, `${thatUnit(poll)} ✕ 못 가요로 답한 사람이에요.`))
-      : el('p', { class: 'all-in' }, `투표한 사람 모두 ${thatUnit(poll)} 올 수 있어요.`)),
+        el('small', null, L(`${thatUnit(poll)} ✕ 못 가요로 답한 사람이에요.`, `They answered ✕ No ${thatUnit(poll)}.`)))
+      : el('p', { class: 'all-in' }, L(`투표한 사람 모두 ${thatUnit(poll)} 올 수 있어요.`, `Everyone who voted can come ${thatUnit(poll)}.`))),
     drawn && wheelOf(tied, { winner: index }),
   ].filter(Boolean));
 }
@@ -1208,7 +1265,7 @@ async function withdrawResearch(button) {
       updateEntry(poll.id, { donation: { ...donation, sent: null, withdrawn: true } });
       renderResearch();
     } catch {
-      say('research-message', '지우지 못했어요. 잠시 뒤에 다시 해 주세요.');
+      say('research-message', L('지우지 못했어요. 잠시 뒤에 다시 해 주세요.', 'It could not be taken back. Try again in a moment.'));
     }
   });
 }
@@ -1223,31 +1280,31 @@ function renderResearch() {
   const donation = entry.donation || {};
   const line = (text) => el('p', null, text);
   let parts;
-  if (poll.research === 'declined') parts = [line('원하지 않은 사람이 있어서 이 투표의 답은 연구용으로 보내지 않아요.')];
-  else if (poll.research === 'unasked') parts = [line('연구 안내가 없던 화면에서 한 투표가 있어서, 이 투표의 답은 연구용으로 보내지 않아요.')];
-  else if (poll.research === 'few') parts = [line('투표한 사람이 두 명이 안 되어 연구용으로 보내지 않아요.')];
+  if (poll.research === 'declined') parts = [line(L('원하지 않은 사람이 있어서 이 투표의 답은 연구용으로 보내지 않아요.', 'Someone did not want it, so this poll’s answers do not go to research.'))];
+  else if (poll.research === 'unasked') parts = [line(L('연구 안내가 없던 화면에서 한 투표가 있어서, 이 투표의 답은 연구용으로 보내지 않아요.', 'A vote was cast from a page that did not say so, so this poll’s answers do not go to research.'))];
+  else if (poll.research === 'few') parts = [line(L('투표한 사람이 두 명이 안 되어 연구용으로 보내지 않아요.', 'Fewer than two voted, so nothing goes to research.'))];
   else if (!entry.adminKey) {
     parts = [line(poll.serverRecord
-      ? '이 페이지의 서버가 이름을 뺀 답(○ △ ✕)만 연구용으로 보내요.'
-      : '투표를 만든 사람의 기기가 이름을 뺀 답(○ △ ✕)만 연구용으로 보내요.')];
+      ? L('이 페이지의 서버가 이름을 뺀 답(○ △ ✕)만 연구용으로 보내요.', 'This page’s server sends only the answers (○ △ ✕), without names, to research.')
+      : L('투표를 만든 사람의 기기가 이름을 뺀 답(○ △ ✕)만 연구용으로 보내요.', 'The poll maker’s device sends only the answers (○ △ ✕), without names, to research.'))];
   }
-  else if (donation.withdrawn) parts = [line('연구용으로 보낸 답을 지웠어요. 이 투표는 다시 보내지 않아요.')];
+  else if (donation.withdrawn) parts = [line(L('연구용으로 보낸 답을 지웠어요. 이 투표는 다시 보내지 않아요.', 'The answers sent to research were taken back. This poll does not send them again.'))];
   else if (donation.sent) {
     parts = [
-      line('이름을 뺀 답을 연구용으로 보냈어요. 고마워요!'),
-      el('details', null, el('summary', null, '보낸 내용 보기'), el('pre', null, donation.sent)),
+      line(L('이름을 뺀 답을 연구용으로 보냈어요. 고마워요!', 'The answers went to research without names. Thank you!')),
+      el('details', null, el('summary', null, L('보낸 내용 보기', 'See what was sent')), el('pre', null, donation.sent)),
       el('div', { class: 'actions' }, el('button', {
         type: 'button', class: 'act', onclick: (event) => withdrawResearch(event.currentTarget),
-      }, '보낸 기록 지우기')),
+      }, L('보낸 기록 지우기', 'Take the record back'))),
     ];
   } else if (donation.failed) {
     parts = [
-      line('연구용으로 보내지 못했어요.'),
+      line(L('연구용으로 보내지 못했어요.', 'It could not be sent to research.')),
       el('div', { class: 'actions' }, el('button', {
         type: 'button', class: 'act', onclick: () => syncResearch({ retry: true }),
-      }, '다시 보내기')),
+      }, L('다시 보내기', 'Send it again'))),
     ];
-  } else parts = [line('이름을 뺀 답을 연구용으로 보내고 있어요…')];
+  } else parts = [line(L('이름을 뺀 답을 연구용으로 보내고 있어요…', 'Sending the answers to research without names…'))];
   box.replaceChildren(...parts, el('p', { class: 'message', id: 'research-message', role: 'alert' }));
 }
 
@@ -1325,7 +1382,7 @@ function sliceLabel(index, most, short = false) {
   const option = state.poll.options[index];
   if (state.poll.kind !== 'date') return cutTo(option.label, most);
   const [, month, day] = option.date.split('-').map(Number);
-  const weekday = WEEKDAYS[new Date(`${option.date}T00:00:00Z`).getUTCDay()];
+  const weekday = weekdays()[new Date(`${option.date}T00:00:00Z`).getUTCDay()];
   if (!option.slot) return `${month}/${day} (${weekday})`;
   if (!short) return `${month}/${day} (${weekday}) ${option.slot}`;
   return cutTo(`${month}/${day} ${option.slot}`, Math.max(most, emsOf(`${month}/${day}`) + 2));
@@ -1394,12 +1451,12 @@ function wheelOf(tied, { spin = false, winner = null }) {
   const pointer = svg('g', { class: 'wheel-pointer' },
     svg('path', { d: `M ${centre} ${centre - radius + 18} L ${centre - 12} ${centre - radius - 9} L ${centre + 12} ${centre - radius - 9} Z` }));
   const names = tied.map((index) => nameOf(index)).join(', ');
-  const picture = svg('svg', { viewBox: '0 0 300 300', class: 'wheel-svg', role: 'img', 'aria-label': `룰렛: ${names}` },
+  const picture = svg('svg', { viewBox: '0 0 300 300', class: 'wheel-svg', role: 'img', 'aria-label': L(`룰렛: ${names}`, `Roulette: ${names}`) },
     disc, svg('circle', { class: 'hub', cx: centre, cy: centre, r: radius * 0.2 }), pointer);
   const live = el('p', { class: 'sr-only', 'aria-live': 'polite' });
   let button = el('span', { class: 'wheel-button idle', 'aria-hidden': 'true' }, '?');
   if (spin || winner !== null) {
-    button = el('button', { type: 'button', class: 'wheel-button', id: 'wheel-button' }, spin ? '시작' : '다시 보기');
+    button = el('button', { type: 'button', class: 'wheel-button', id: 'wheel-button' }, spin ? L('시작', 'Start') : L('다시 보기', 'Replay'));
   }
   const wrap = el('div', { class: `wheel${winner !== null ? ' drawn' : ''}` },
     el('div', { class: 'wheel-stage' }, picture, button), live);
@@ -1506,7 +1563,7 @@ function slowDown(view, speed, slot, least) {
 function landed(view, slot) {
   for (const node of view.slices) node.classList.toggle('won', Number(node.dataset.slot) === slot);
   roulette.rest.set(view.key, view.angle % 360);
-  view.live.textContent = `당첨: ${nameOf(view.tied[slot])}`;
+  view.live.textContent = L(`당첨: ${nameOf(view.tied[slot])}`, `Drawn: ${nameOf(view.tied[slot])}`);
   navigator.vibrate?.(40);
 }
 
@@ -1528,11 +1585,11 @@ async function spinWheel(view) {
   let speed = top;
   if (!quick) {
     button.disabled = true;
-    button.textContent = '돌리는 중';
-    view.live.textContent = '룰렛이 돌아가요.';
+    button.textContent = L('돌리는 중', 'Spinning');
+    view.live.textContent = L('룰렛이 돌아가요.', 'The roulette is spinning.');
     await spinUp(view, top, MOTION.spinUp);
     button.disabled = false;
-    button.textContent = '멈춤';
+    button.textContent = L('멈춤', 'Stop');
     button.onclick = () => {
       stopRequested = true;
     };
@@ -1544,8 +1601,8 @@ async function spinWheel(view) {
     });
     button.onclick = null;
     button.disabled = true;
-    button.textContent = '멈추는 중';
-    view.live.textContent = '멈추는 중이에요.';
+    button.textContent = L('멈추는 중', 'Stopping');
+    view.live.textContent = L('멈추는 중이에요.', 'It is stopping.');
   }
   // The wheel keeps turning while the draw is asked for.
   let asked = true;
@@ -1577,8 +1634,8 @@ async function spinWheel(view) {
     unlight(view);
     roulette.turning = false;
     button.disabled = false;
-    button.textContent = '시작';
-    say('wheel-message', failure?.message || '결과를 받지 못했어요. 다시 돌려 주세요.');
+    button.textContent = L('시작', 'Start');
+    say('wheel-message', messageOf(failure?.message) || L('결과를 받지 못했어요. 다시 돌려 주세요.', 'No result came back. Spin it again.'));
     if (failure?.status === 401) signedOut(failure);
     else if (failure?.code === 'open' || failure?.code === 'admin') refresh();
     return;
@@ -1589,7 +1646,7 @@ async function spinWheel(view) {
   if (!quick) await pause(MOTION.linger);
   roulette.turning = false;
   markUnsent(poll.id, 'changed');
-  state.notice = `룰렛이 ${nameOf(index)}에서 멈췄어요.`;
+  state.notice = L(`룰렛이 ${nameOf(index)}에서 멈췄어요.`, `The roulette stopped on ${nameOf(index)}.`);
   take(data);
   renderPoll();
 }
@@ -1645,9 +1702,10 @@ async function updateLink() {
 
 function inviteText(poll, pin) {
   const how = LINKS
-    ? '링크를 열고 그룹 ID와 PIN을 넣은 뒤 이름을 걸고 투표해 주세요. 투표하면 나오는 새 링크를 이 방에 올려 주시면 서로의 투표가 합쳐져요.'
-    : '링크를 열고 PIN을 넣은 뒤, 이름을 걸고 투표해 주세요.';
-  return [`[모임 투표] ${poll.title}`, how, shareLink(poll.id), `그룹 ID: ${poll.id}`, pin && `PIN: ${pin}`]
+    ? L('링크를 열고 그룹 ID와 PIN을 넣은 뒤 이름을 걸고 투표해 주세요. 투표하면 나오는 새 링크를 이 방에 올려 주시면 서로의 투표가 합쳐져요.',
+      'Open the link, enter the group ID and PIN, and vote under your name. Post the new link you get after voting in this chat, and the votes add up.')
+    : L('링크를 열고 PIN을 넣은 뒤, 이름을 걸고 투표해 주세요.', 'Open the link, enter the PIN, and vote under your name.');
+  return [`[${L('모임 투표', 'Group Vote')}] ${poll.title}`, how, shareLink(poll.id), `${L('그룹 ID', 'Group ID')}: ${poll.id}`, pin && `PIN: ${pin}`]
     .filter(Boolean).join('\n');
 }
 
@@ -1657,7 +1715,8 @@ function sendText() {
   const { poll, ballots } = state;
   const entry = entryOf(poll.id) || {};
   if (entry.unsent === 'made') return inviteText(poll, entry.pin);
-  return [`[모임 투표] ${poll.title} · ${ballots.length}명 투표${poll.closedAt ? ' · 마감' : ''}`, state.link].join('\n');
+  return [`[${L('모임 투표', 'Group Vote')}] ${poll.title} · ${L(`${ballots.length}명 투표`, plural(ballots.length, 'vote'))}${poll.closedAt ? L(' · 마감', ' · closed') : ''}`,
+    state.link].join('\n');
 }
 
 function renderSend() {
@@ -1665,12 +1724,14 @@ function renderSend() {
   $('send').hidden = !why;
   if (!why) return;
   const made = why === 'made';
-  $('send-title').textContent = made ? '단톡방에 초대해 주세요' : '단톡방에 올려 주세요';
+  $('send-title').textContent = made ? L('단톡방에 초대해 주세요', 'Invite them in the group chat') : L('단톡방에 올려 주세요', 'Post it in the group chat');
   $('send-text').textContent = made
-    ? '투표를 만들었어요. 링크와 그룹 ID, PIN이 든 초대 메시지를 단톡방에 올려 주세요.'
-    : '방금 바뀐 내용은 아직 이 기기에만 있어요. 이 링크를 단톡방에 올려야 다른 사람에게도 반영돼요.';
+    ? L('투표를 만들었어요. 링크와 그룹 ID, PIN이 든 초대 메시지를 단톡방에 올려 주세요.',
+      'The poll is made. Post the invitation, with the link, the group ID and the PIN, in the group chat.')
+    : L('방금 바뀐 내용은 아직 이 기기에만 있어요. 이 링크를 단톡방에 올려야 다른 사람에게도 반영돼요.',
+      'What just changed is on this device only. Post this link in the group chat for the others to get it too.');
   delete $('send-copy').dataset.label;
-  $('send-copy').textContent = made ? '초대 메시지 복사' : '링크 복사';
+  $('send-copy').textContent = made ? L('초대 메시지 복사', 'Copy the invitation') : L('링크 복사', 'Copy the link');
   $('send-native').hidden = typeof navigator.share !== 'function';
 }
 
@@ -1686,7 +1747,9 @@ function renderShareLink() {
   const link = shareLink(state.poll.id);
   let shown = link;
   if (LINKS) {
-    shown = link ? `${link.slice(0, link.indexOf('#') + 12)}… (${link.length.toLocaleString('ko-KR')}자)` : '링크를 만드는 중…';
+    shown = link
+      ? `${link.slice(0, link.indexOf('#') + 12)}… (${L(`${link.length.toLocaleString('ko-KR')}자`, `${link.length.toLocaleString('en-US')} characters`)})`
+      : L('링크를 만드는 중…', 'Making the link…');
   } else {
     // The link as a person reads it; what is copied keeps a Hangul ID encoded.
     try {
@@ -1704,7 +1767,7 @@ function renderShare() {
   const entry = entryOf(poll.id) || {};
   renderShareLink();
   $('share-id').textContent = poll.id;
-  $('share-pin').textContent = entry.pin || '이 기기에 없어요';
+  $('share-pin').textContent = entry.pin || L('이 기기에 없어요', 'Not on this device');
   $('share-native').hidden = typeof navigator.share !== 'function';
   if (state.justMade) {
     $('share').open = true;
@@ -1754,8 +1817,8 @@ function ensureDraft() {
 const DATE_ORDER = [YES, MEH, NO];
 
 function gradeText(grade) {
-  const { short, label } = DATE_GRADES[grade];
-  return `${short} ${label}`;
+  const { short, label, labelEn } = DATE_GRADES[grade];
+  return `${short} ${L(label, labelEn)}`;
 }
 
 function dateRow(index, closed) {
@@ -1792,9 +1855,10 @@ function choiceRow(index, closed) {
   const place = draft.order.indexOf(index);
   const last = place < 0 && draft.order.length === count - 1;
   const { text } = optionOf(poll, index);
-  let label = `${text}, 누르면 ${draft.order.length + 1}위로 넣어요.`;
-  if (place >= 0) label = `${text}, ${place + 1}위. 누르면 순위에서 빼요.`;
-  else if (last) label = `${text}, 하나 남아서 저절로 ${count}위예요.`;
+  const nth = (n) => `${n}${[, 'st', 'nd', 'rd'][n % 100 > 10 && n % 100 < 14 ? 0 : n % 10] || 'th'}`;
+  let label = L(`${text}, 누르면 ${draft.order.length + 1}위로 넣어요.`, `${text}; tap to put it ${nth(draft.order.length + 1)}.`);
+  if (place >= 0) label = L(`${text}, ${place + 1}위. 누르면 순위에서 빼요.`, `${text}, ${nth(place + 1)}; tap to take it out of the order.`);
+  else if (last) label = L(`${text}, 하나 남아서 저절로 ${count}위예요.`, `${text}, the one left, so ${nth(count)} by itself.`);
   return el('li', { 'data-index': index, class: draft.showMissing && place < 0 && !last ? 'missing' : null },
     el('button', {
       type: 'button',
@@ -1830,8 +1894,9 @@ function renderMileage() {
   if (node.hidden) return;
   const count = poll.options.length;
   const now = mileage(draft.grades.map((grade) => grade ?? YES));
-  node.replaceChildren(el('strong', null, `내 마일리지 ${percent(now)}`),
-    ` · 내 ○ 하나의 무게예요. 100%에서 시작해 ✕ 하나에 1/${count}, △ 하나에 그 절반씩 줄어요.`);
+  node.replaceChildren(el('strong', null, L(`내 마일리지 ${percent(now)}`, `My mileage ${percent(now)}`)),
+    L(` · 내 ○ 하나의 무게예요. 100%에서 시작해 ✕ 하나에 1/${count}, △ 하나에 그 절반씩 줄어요.`,
+      ` · what each of my ○ weighs. It starts at 100%; each ✕ takes 1/${count} off it, each △ half that.`));
 }
 
 function updateLeft() {
@@ -1840,22 +1905,26 @@ function updateLeft() {
   renderMileage();
   if (poll.closedAt) {
     $('vote-state').textContent = mine
-      ? `${mine.name} 님으로 투표했고, 마감되어 더 바꿀 수 없어요.`
-      : '마감되어 더 투표할 수 없어요.';
+      ? L(`${mine.name} 님으로 투표했고, 마감되어 더 바꿀 수 없어요.`, `You voted as ${mine.name}; the poll is closed, so it cannot change.`)
+      : L('마감되어 더 투표할 수 없어요.', 'The poll is closed to votes.');
     return;
   }
   if (mine) {
-    $('vote-state').textContent = `${mine.name} 님으로 ${timeText(mine.at)}에 투표했어요.`;
+    $('vote-state').textContent = L(`${mine.name} 님으로 ${timeText(mine.at)}에 투표했어요.`, `You voted as ${mine.name} on ${timeText(mine.at)}.`);
     return;
   }
   if (poll.kind === 'date') {
     const left = draft.grades.filter((grade) => grade == null).length;
-    const what = unitOf(poll) === '날' ? '날짜' : '후보';
-    $('vote-state').textContent = left ? `${what} ${draft.grades.length}개 가운데 ${left}개 남았어요.` : '모두 골랐어요.';
+    const total = draft.grades.length;
+    $('vote-state').textContent = left
+      ? L(`${isSplit(poll) ? '후보' : '날짜'} ${total}개 가운데 ${left}개 남았어요.`, `${left} of ${plural(total, isSplit(poll) ? 'option' : 'date')} left.`)
+      : L('모두 골랐어요.', 'All answered.');
     return;
   }
   const left = poll.options.length - draft.order.length;
-  $('vote-state').textContent = left > 1 ? `순위를 매길 후보가 ${left}개 남았어요.` : '순위를 모두 매겼어요.';
+  $('vote-state').textContent = left > 1
+    ? L(`순위를 매길 후보가 ${left}개 남았어요.`, `${plural(left, 'option')} left to rank.`)
+    : L('순위를 모두 매겼어요.', 'All ranked.');
 }
 
 function fillRest(grade) {
@@ -1883,20 +1952,22 @@ function renderBallot() {
   $('voter-name').value = draft.name;
   $('voter-name').disabled = closed;
   $('vote-help').textContent = poll.kind === 'date'
-    ? `${unitOf(poll) === '날' ? '날짜' : '후보'}마다 ○ 좋아요, △ 되긴 해요(올 수는 있지만 다른 ${unitOf(poll)}이 좋아요), ✕ 못 가요 가운데 골라 주세요.`
-    : '좋은 순서대로 후보를 눌러 주세요. 누른 차례대로 1위, 2위가 되고, 마지막 하나는 저절로 꼴찌가 돼요. 순위가 붙은 후보를 다시 누르면 빠져요.';
+    ? L(`${isSplit(poll) ? '후보' : '날짜'}마다 ○ 좋아요, △ 되긴 해요(올 수는 있지만 다른 ${unitOf(poll)}이 좋아요), ✕ 못 가요 가운데 골라 주세요.`,
+      `Answer each ${isSplit(poll) ? 'option' : 'date'} ○ Yes (you would like it), △ If need be (you can come, but would rather another ${unitOf(poll)}) or ✕ No (you cannot come).`)
+    : L('좋은 순서대로 후보를 눌러 주세요. 누른 차례대로 1위, 2위가 되고, 마지막 하나는 저절로 꼴찌가 돼요. 순위가 붙은 후보를 다시 누르면 빠져요.',
+      'Tap the options from best to worst. They go 1st, 2nd and on in the order you tap them, and the last one left goes last by itself. Tap a ranked option again to take it out.');
   let quick = [];
   if (!closed && poll.kind === 'date') {
-    quick = [el('span', null, `안 고른 ${unitOf(poll)} 모두`), ...DATE_ORDER.map((grade) => el('button', {
+    quick = [el('span', null, L(`안 고른 ${unitOf(poll)} 모두`, `Every ${unitOf(poll)} left:`)), ...DATE_ORDER.map((grade) => el('button', {
       type: 'button', class: 'ghost', onclick: () => fillRest(grade),
     }, gradeText(grade)))];
   } else if (!closed) {
-    quick = [el('button', { type: 'button', class: 'ghost', onclick: resetOrder }, '처음부터 다시 고르기')];
+    quick = [el('button', { type: 'button', class: 'ghost', onclick: resetOrder }, L('처음부터 다시 고르기', 'Start the order over'))];
   }
   $('quick-fill').replaceChildren(...quick);
   $('research-note').hidden = closed || !poll.research;
   renderBallotRows();
-  $('vote-submit').textContent = mine ? '고치기' : '투표하기';
+  $('vote-submit').textContent = mine ? L('고치기', 'Change') : L('투표하기', 'Vote');
   $('vote-submit').disabled = closed;
   $('vote-other').hidden = !mine || closed;
   $('vote-remove').hidden = !mine || closed;
@@ -1913,7 +1984,7 @@ function draftGrades() {
     draft.showMissing = true;
     for (const row of $('ballot').children) row.classList.toggle('missing', draft.grades[row.dataset.index] == null);
     const count = draft.grades.filter((grade) => grade == null).length;
-    say('vote-message', `아직 고르지 않은 ${unitOf(state.poll)}이 ${count}개 있어요.`);
+    say('vote-message', L(`아직 고르지 않은 ${unitOf(state.poll)}이 ${count}개 있어요.`, `${plural(count, unitOf(state.poll))} still unanswered.`));
     $('ballot').children[missing].querySelector('input').focus();
     return null;
   }
@@ -1921,7 +1992,8 @@ function draftGrades() {
   if (order) return pointsOf(order);
   draft.showMissing = true;
   renderBallotRows();
-  say('vote-message', `아직 순위를 매기지 않은 후보가 ${poll.options.length - draft.order.length}개 있어요.`);
+  say('vote-message', L(`아직 순위를 매기지 않은 후보가 ${poll.options.length - draft.order.length}개 있어요.`,
+    `${plural(poll.options.length - draft.order.length, 'option')} still unranked.`));
   $('ballot').querySelector('.missing button')?.focus();
   return null;
 }
@@ -1939,7 +2011,7 @@ async function onVote(event) {
   // above the ballot; a ballot whose voter kept the poll out, while the
   // page still let them, keeps it out.
   const research = poll.research ? (changing && entry.optOut?.[changing] ? RESEARCH_OUT : RESEARCH_IN) : undefined;
-  const checked = checkBallot({ name: draft.name, grades, research }, poll);
+  const checked = checkBallot({ name: draft.name, grades, research }, poll, lang());
   if (checked.problem) {
     say('vote-message', checked.problem);
     $('voter-name').focus();
@@ -1962,8 +2034,8 @@ async function onVote(event) {
       take(data);
       renderPoll();
       say('vote-message', changing
-        ? '고쳤어요. 결과는 마감한 뒤에 공개돼요.'
-        : '투표했어요. 마감 전에는 언제든 고칠 수 있고, 결과는 마감한 뒤에 공개돼요.', true);
+        ? L('고쳤어요. 결과는 마감한 뒤에 공개돼요.', 'Changed. The results show after the close.')
+        : L('투표했어요. 마감 전에는 언제든 고칠 수 있고, 결과는 마감한 뒤에 공개돼요.', 'Voted. You can change it any time before the close, and the results show after it.'), true);
     } catch (error) {
       if (error.status === 401) {
         signedOut(error);
@@ -1981,7 +2053,7 @@ async function onVote(event) {
         renderBallot();
         renderVoters();
       }
-      say('vote-message', error.message);
+      say('vote-message', messageOf(error.message));
       if (error.body?.field === 'name') $('voter-name').focus();
     }
   });
@@ -2009,7 +2081,7 @@ function editBallot(ballotId) {
 async function onRemoveMine() {
   const { poll } = state;
   const mine = currentBallot();
-  if (!mine || !window.confirm(`${mine.name} 님의 투표를 지울까요?`)) return;
+  if (!mine || !window.confirm(L(`${mine.name} 님의 투표를 지울까요?`, `Take back ${mine.name}'s vote?`))) return;
   const entry = entryOf(poll.id) || {};
   await withBusy($('vote-remove'), async () => {
     try {
@@ -2023,10 +2095,10 @@ async function onRemoveMine() {
       state.draft = null;
       take(data);
       renderPoll();
-      say('vote-message', '투표를 지웠어요.', true);
+      say('vote-message', L('투표를 지웠어요.', 'The vote is taken back.'), true);
     } catch (error) {
       if (error.status === 401) signedOut(error);
-      else say('vote-message', error.message);
+      else say('vote-message', messageOf(error.message));
     }
   });
 }
@@ -2055,7 +2127,8 @@ function nameOf(index) {
 
 // Borda points as they read: 6, or 6.5.
 function points(n) {
-  return `${Number.isInteger(n) ? n : n.toFixed(1)}점`;
+  const value = Number.isInteger(n) ? n : n.toFixed(1);
+  return L(`${value}점`, `${value} ${Number(value) === 1 ? 'point' : 'points'}`);
 }
 
 // A share as it reads: 81%.
@@ -2075,34 +2148,40 @@ function reason(picked, index) {
   switch (picked.by) {
     case 'absent':
       return t.absent === 0
-        ? `투표한 사람이 모두 올 수 있는 ${unitOf(poll)}은 이것뿐이에요.`
-        : `못 오는 사람이 ${t.absent}명으로 가장 적어요.`;
+        ? L(`투표한 사람이 모두 올 수 있는 ${unitOf(poll)}은 이것뿐이에요.`, `It is the only ${unitOf(poll)} everyone who voted can come to.`)
+        : L(`못 오는 사람이 ${t.absent}명으로 가장 적어요.`, `The fewest cannot come: ${t.absent}.`);
     case 'score': {
-      const who = t.absent === 0 ? '모두 올 수 있는' : `못 오는 사람이 가장 적은(${t.absent}명)`;
-      const among = picked.pool.length === poll.options.length ? '' : `${who} ${unitOf(poll)} ${picked.pool.length}개 가운데 `;
-      return `${among}선호 점수가 ${withRo(scoreText(t.score))} 가장 높아요.`;
+      const among = picked.pool.length === poll.options.length ? '' : L(
+        `${t.absent === 0 ? '모두 올 수 있는' : `못 오는 사람이 가장 적은(${t.absent}명)`} ${unitOf(poll)} ${picked.pool.length}개 가운데 `,
+        `Of the ${plural(picked.pool.length, unitOf(poll))} ${t.absent === 0 ? 'everyone can come to' : `the fewest cannot come to (${t.absent})`}, `);
+      return L(`${among}선호 점수가 ${withRo(scoreText(t.score))} 가장 높아요.`,
+        `${among}${among ? 'it has' : 'It has'} the highest preference score, ${scoreText(t.score)}.`);
     }
     case 'condorcet':
-      return '맞대결에서 다른 모든 후보를 이겨요 (콩도르세 승자).';
+      return L('맞대결에서 다른 모든 후보를 이겨요 (콩도르세 승자).', 'It beats every other option head to head (the Condorcet winner).');
     case 'borda': {
-      const split = picked.cycle ? '맞대결이 서로 물고 물려(콩도르세의 역설)' : '맞대결에서 비겨';
-      return `${split} 모두를 이기는 후보가 없어, 보르다 점수로 정했어요. ${points(picked.borda[index])}으로 가장 높아요.`;
+      const why = picked.cycle
+        ? L('맞대결이 서로 물고 물려(콩도르세의 역설)', 'Head-to-heads go round in a circle (the Condorcet paradox), so')
+        : L('맞대결에서 비겨', 'Head-to-heads end level, so');
+      return L(`${why} 모두를 이기는 후보가 없어, 보르다 점수로 정했어요. ${points(picked.borda[index])}으로 가장 높아요.`,
+        `${why} nothing beats everything; the Borda score settled it, the highest at ${points(picked.borda[index])}.`);
     }
     default:
       return poll.decision?.drawn && poll.decision.index === index
-        ? '끝까지 같아 공동 1위였고, 룰렛으로 뽑혔어요.'
-        : '끝까지 같아 공동 1위예요.';
+        ? L('끝까지 같아 공동 1위였고, 룰렛으로 뽑혔어요.', 'It stayed level for first to the end, and the roulette drew it.')
+        : L('끝까지 같아 공동 1위예요.', 'It stays level for first to the end.');
   }
 }
 
 // "2승 1무 1패" for a head-to-head record.
 function recordText({ won, drew, lost }) {
-  return [`${won}승`, drew > 0 && `${drew}무`, `${lost}패`].filter(Boolean).join(' ');
+  return L([`${won}승`, drew > 0 && `${drew}무`, `${lost}패`], [`${won} won`, drew > 0 && `${drew} drawn`, `${lost} lost`])
+    .filter(Boolean).join(L(' ', ', '));
 }
 
 // A bar of `parts`, { tone, n, label }, each as long as its count.
 function barOf(parts) {
-  return el('div', { class: 'bar', role: 'img', 'aria-label': parts.map(({ label, n }) => `${label} ${n}명`).join(', ') },
+  return el('div', { class: 'bar', role: 'img', 'aria-label': parts.map(({ label, n }) => L(`${label} ${n}명`, `${label} ${n}`)).join(', ') },
     parts.filter(({ n }) => n > 0).map(({ tone, n }) => {
       const part = el('span', { class: `tone-${tone}` });
       part.style.flexGrow = String(n);
@@ -2119,8 +2198,8 @@ function resultRow(t, picked, body, who) {
   return el('li', { class: `result${decided ? ' first' : ''}` },
     el('div', { class: 'result-body' },
       el('div', { class: 'result-label' }, optionNode(poll, t.index, 'strong'),
-        decided && el('span', { class: 'tag decided' }, '결정'),
-        spinning && el('span', { class: 'tag' }, '룰렛 후보')),
+        decided && el('span', { class: 'tag decided' }, L('결정', 'Decided')),
+        spinning && el('span', { class: 'tag' }, L('룰렛 후보', 'On the roulette'))),
       body,
       decided && el('p', { class: 'why' }, reason(picked, t.index)),
       el('details', { class: 'who' }, el('summary', null, who.title), who.body)));
@@ -2128,20 +2207,21 @@ function resultRow(t, picked, body, who) {
 
 function dateResult(t, picked) {
   const { ballots } = state;
-  const parts = DATE_ORDER.map((grade) => ({ grade, tone: DATE_GRADES[grade].tone, label: DATE_GRADES[grade].label, n: t.counts[grade] }));
+  const parts = DATE_ORDER.map((grade) => ({ grade, tone: DATE_GRADES[grade].tone, label: L(DATE_GRADES[grade].label, DATE_GRADES[grade].labelEn), n: t.counts[grade] }));
   const names = (grade) => ballots.filter((ballot) => ballot.grades[t.index] === grade)
     .map((ballot) => (grade === YES ? `${ballot.name} ${percent(mileage(ballot.grades))}` : ballot.name)).join(', ');
   return resultRow(t, picked, [
     barOf(parts),
-    el('p', { class: 'stats' }, `${parts.map(({ grade, n }) => `${DATE_GRADES[grade].short} ${n}`).join(' · ')} · 선호 점수 ${scoreText(t.score)}`),
+    el('p', { class: 'stats' }, `${parts.map(({ grade, n }) => `${DATE_GRADES[grade].short} ${n}`).join(' · ')} · ${L('선호 점수', 'preference score')} ${scoreText(t.score)}`),
   ], {
-    title: '누가 어떻게 골랐나요',
+    title: L('누가 어떻게 골랐나요', 'Who answered what'),
     body: [
       el('dl', null, parts.filter(({ n }) => n > 0).map(({ grade, tone }) => [
         el('dt', { class: `tone-${tone}` }, gradeText(grade)),
         el('dd', null, names(grade)),
       ])),
-      t.counts[YES] > 0 && el('p', { class: 'fine' }, '%는 마일리지, 선호 점수는 ○를 준 사람들의 마일리지 합이에요.'),
+      t.counts[YES] > 0 && el('p', { class: 'fine' }, L('%는 마일리지, 선호 점수는 ○를 준 사람들의 마일리지 합이에요.',
+        'The % is mileage; the preference score adds up the mileage of those who gave it ○.')),
     ],
   });
 }
@@ -2159,24 +2239,27 @@ function choiceResult(t, picked, wins) {
   const places = Array.from({ length: count }, (_, place) => ({
     place,
     tone: placeTone(place, count),
-    label: `${place + 1}순위`,
+    label: L(`${place + 1}순위`, `#${place + 1}`),
     voters: ballots.filter((ballot) => ballot.grades[t.index] === count - 1 - place).map((ballot) => ballot.name),
   })).map((part) => ({ ...part, n: part.voters.length }));
   const duels = picked.tallies.filter((u) => u.index !== t.index).map((u) => {
     const [mine, theirs] = [wins[t.index][u.index], wins[u.index][t.index]];
     const outcome = mine > theirs ? 'won' : mine < theirs ? 'lost' : 'drew';
     return el('li', { class: `duel duel-${outcome}` },
-      el('span', null, nameOf(u.index)), ` ${mine} 대 ${theirs} ${{ won: '승', lost: '패', drew: '무' }[outcome]}`);
+      el('span', null, nameOf(u.index)), L(` ${mine} 대 ${theirs} ${{ won: '승', lost: '패', drew: '무' }[outcome]}`,
+        ` ${mine} to ${theirs}, ${{ won: 'won', lost: 'lost', drew: 'drawn' }[outcome]}`));
   });
-  const stats = [`1순위 ${t.firsts}명`, `맞대결 ${recordText(t.record)}`, `보르다 ${points(t.total)}`];
+  const stats = L([`1순위 ${t.firsts}명`, `맞대결 ${recordText(t.record)}`, `보르다 ${points(t.total)}`],
+    [`${t.firsts} put it first`, `head to head ${recordText(t.record)}`, `Borda ${points(t.total)}`]);
   return resultRow(t, picked, [barOf(places), el('p', { class: 'stats' }, stats.join(' · '))], {
-    title: '누가 몇 순위로 골랐나요',
+    title: L('누가 몇 순위로 골랐나요', 'Who ranked it where'),
     body: [
       el('dl', null, places.filter(({ n }) => n > 0).map(({ label, tone, voters }) => [
         el('dt', { class: `tone-${tone}` }, label),
         el('dd', null, voters.join(', ')),
       ])),
-      duels.length > 0 && [el('p', { class: 'duels-title' }, '맞대결 (이 후보를 더 위에 둔 사람 대 상대를 더 위에 둔 사람)'),
+      duels.length > 0 && [el('p', { class: 'duels-title' }, L('맞대결 (이 후보를 더 위에 둔 사람 대 상대를 더 위에 둔 사람)',
+        'Head to head (voters putting this one higher, to those putting the other higher)')),
         el('ul', { class: 'duels' }, duels)],
     ],
   });
@@ -2191,19 +2274,22 @@ function renderParadox(first, wins) {
   if (first.cycle) {
     const circle = [...first.cycle, first.cycle[0]];
     box.replaceChildren(
-      el('strong', null, '콩도르세의 역설'),
-      el('p', null, '다수결로 둘씩 견주면 후보들이 서로 물고 물려서, 모두를 이기는 후보가 없어요. 화살표는 이긴 쪽에서 진 쪽으로, 숫자는 더 위에 둔 사람 수예요.'),
+      el('strong', null, L('콩도르세의 역설', 'The Condorcet paradox')),
+      el('p', null, L('다수결로 둘씩 견주면 후보들이 서로 물고 물려서, 모두를 이기는 후보가 없어요. 화살표는 이긴 쪽에서 진 쪽으로, 숫자는 더 위에 둔 사람 수예요.',
+        'Compared two at a time by majority, the options go round in a circle, and nothing beats everything. Arrows go from the winner to the loser; the numbers count the voters putting each higher.')),
       el('ol', { class: 'circle' }, circle.slice(0, -1).map((a, i) => {
         const b = circle[i + 1];
         return el('li', null, el('span', null, nameOf(a)), el('span', { class: 'arrow' }, ` ${wins[a][b]}:${wins[b][a]} → `),
           el('span', null, nameOf(b)));
       })),
-      el('p', null, `그래서 물고 물린 후보들(${first.smith.length}개) 가운데 보르다 점수가 가장 높은 후보를 골라요. 보르다 점수는 모든 맞대결을 한꺼번에 더하므로, 돌고 도는 부분은 서로 지워집니다.`));
+      el('p', null, L(`그래서 물고 물린 후보들(${first.smith.length}개) 가운데 보르다 점수가 가장 높은 후보를 골라요. 보르다 점수는 모든 맞대결을 한꺼번에 더하므로, 돌고 도는 부분은 서로 지워집니다.`,
+        `So the page picks, of the ${first.smith.length} options in the circle, the one with the highest Borda score. The Borda score adds every head-to-head up at once, so what goes round in the circle cancels out.`)));
     return;
   }
   box.replaceChildren(
-    el('strong', null, '맞대결에서 비김'),
-    el('p', null, `맞대결에서 비긴 후보가 있어 모두를 이기는 후보가 없어요. 그래서 맨 위에서 비긴 후보들(${first.smith.length}개) 가운데 보르다 점수가 가장 높은 후보를 골라요.`));
+    el('strong', null, L('맞대결에서 비김', 'Level head to head')),
+    el('p', null, L(`맞대결에서 비긴 후보가 있어 모두를 이기는 후보가 없어요. 그래서 맨 위에서 비긴 후보들(${first.smith.length}개) 가운데 보르다 점수가 가장 높은 후보를 골라요.`,
+      `Options level head to head leave nothing that beats everything, so the page picks, of the ${first.smith.length} level at the top, the one with the highest Borda score.`)));
 }
 
 // The results on a calendar, a day for each date. A date split into times
@@ -2218,14 +2304,14 @@ function renderResultCalendar(picked) {
   });
   const better = (a, b) => (b.t.absent < a.t.absent || (b.t.absent === a.t.absent && b.t.score > a.t.score) ? b : a);
   const byDate = new Map([...timesOf].map(([date, times]) => [date, times.reduce(better).t]));
-  const split = unitOf(poll) !== '날';
+  const split = isSplit(poll);
   const months = [...new Set(poll.options.map((option) => option.date.slice(0, 7)))];
   $('result-cal').replaceChildren(...months.map((ym) => {
     const { year, month } = monthOf(`${ym}-01`);
     return el('div', { class: 'result-month' },
-      el('h3', null, `${year}년 ${month}월`),
+      el('h3', null, monthLabel(year, month, lang())),
       el('div', { class: 'cal-grid' },
-        WEEKDAYS.map((name, weekday) => el('span', {
+        weekdays().map((name, weekday) => el('span', {
           class: `cal-wd${weekday === 0 ? ' sun' : weekday === 6 ? ' sat' : ''}`, 'aria-hidden': 'true',
         }, name)),
         monthWeeks(year, month).flat().map((iso) => {
@@ -2238,64 +2324,91 @@ function renderResultCalendar(picked) {
           const times = timesOf.get(iso);
           const decided = times.some((time) => time.t.index === poll.decision?.index);
           const each = split && times.some((time) => time.slot)
-            ? times.map((time) => `${time.slot || '하루'} ${voters - time.t.absent}명`).join(', ')
-            : `${can}명`;
+            ? times.map((time) => `${time.slot || L('하루', 'whole day')} ${L(`${voters - time.t.absent}명`, voters - time.t.absent)}`).join(', ')
+            : L(`${can}명`, String(can));
           return el('span', {
             class: `rc-day candidate ${kind}${decided ? ' top' : ''}`,
             'data-heat': heat,
-            title: `${dateLabel(iso, 0)} · ${voters}명 중 ${each} 가능`,
+            title: L(`${dateLabel(iso, 0)} · ${voters}명 중 ${each} 가능`, `${dateLabel(iso, 0, 'en')} · of ${voters}, can come: ${each}`),
           }, el('span', null, String(Number(iso.slice(8)))), el('span', { class: 'rc-count' }, `${can}/${voters}`));
         })));
-  }), el('p', { class: 'rc-legend' }, '칸의 숫자는 올 수 있는 사람(○ 또는 △)/투표한 사람입니다. 진할수록 모두가 되고, 테두리가 진한 날이 결정된 날입니다.',
-    split ? ' 시간대를 나눈 날은 가장 많이 올 수 있는 시간대의 숫자예요.' : ''));
+  }), el('p', { class: 'rc-legend' }, L('칸의 숫자는 올 수 있는 사람(○ 또는 △)/투표한 사람입니다. 진할수록 모두가 되고, 테두리가 진한 날이 결정된 날입니다.',
+    'Each day counts those who can come (○ or △) out of those who voted. The darker, the more can come, and the day decided has the dark border.'),
+  split ? L(' 시간대를 나눈 날은 가장 많이 올 수 있는 시간대의 숫자예요.', ' A day split into times shows the time the most can come to.') : ''));
 }
 
-const OTHER_RULES = {
+// Other well-known rules, what each picks, as the page speaks: a date
+// rule's text takes the word for the poll's options, a day or a time.
+const otherRulesText = () => ({
   date: [
-    ['flat', '마일리지 없이', (u) => `못 오는 사람이 가장 적은 ${u} 가운데, 누구의 ○든 한 표로 세어 가장 많은 ${u}.`],
-    ['likes', '○만 센다면', (u) => `못 오는 사람은 따지지 않고 ○가 가장 많은 ${u}.`],
-    ['sum', '점수 합계 (공리주의)', (u) => `○ 2점, △ 1점, ✕ 0점을 모두 더한 값이 가장 큰 ${u}. 여럿의 작은 만족이 몇 사람의 불참을 덮을 수 있어요.`],
+    ['flat', L('마일리지 없이', 'Without mileage'), (u) => L(`못 오는 사람이 가장 적은 ${u} 가운데, 누구의 ○든 한 표로 세어 가장 많은 ${u}.`,
+      `Of the ${u}s the fewest cannot come to, the one with the most ○, each counting one vote, whoever gave it.`)],
+    ['likes', L('○만 센다면', 'Counting ○ alone'), (u) => L(`못 오는 사람은 따지지 않고 ○가 가장 많은 ${u}.`,
+      `The ${u} with the most ○, whoever cannot come.`)],
+    ['sum', L('점수 합계 (공리주의)', 'Total score (utilitarian)'), (u) => L(`○ 2점, △ 1점, ✕ 0점을 모두 더한 값이 가장 큰 ${u}. 여럿의 작은 만족이 몇 사람의 불참을 덮을 수 있어요.`,
+      `The ${u} with the highest sum of ○ 2, △ 1 and ✕ 0 points. Many small likings can outweigh a few people missing out.`)],
   ],
   choice: [
-    ['plurality', '최다 1위', '1위로 꼽은 사람이 가장 많은 후보. 흔한 다수결이지만, 표가 갈리면 다수가 꺼리는 후보가 뽑힐 수 있어요.'],
-    ['borda', '보르다 점수', '모든 후보와 견준 보르다 점수가 가장 높은 후보. 역설은 없지만, 비슷한 후보가 늘면 결과가 흔들릴 수 있어요.'],
-    ['copeland', '맞대결 승수 (코플랜드)', '맞대결에서 가장 많이 이긴 후보. 비기면 반 승으로 셉니다.'],
-    ['rawls', '최소 수혜자 우선 (롤스)', '가장 낮은 순위가 가장 높은 후보. 누구에게도 꼴찌가 아닌 쪽이지만, 여럿이 크게 원하는 후보를 놓칠 수 있어요.'],
+    ['plurality', L('최다 1위', 'Plurality'), L('1위로 꼽은 사람이 가장 많은 후보. 흔한 다수결이지만, 표가 갈리면 다수가 꺼리는 후보가 뽑힐 수 있어요.',
+      'The option the most put first. The usual majority vote, but when votes split it can pick an option most would rather avoid.')],
+    ['borda', L('보르다 점수', 'Borda score'), L('모든 후보와 견준 보르다 점수가 가장 높은 후보. 역설은 없지만, 비슷한 후보가 늘면 결과가 흔들릴 수 있어요.',
+      'The option with the highest Borda score against all others. No paradox, but adding similar options can sway it.')],
+    ['copeland', L('맞대결 승수 (코플랜드)', 'Head-to-head wins (Copeland)'), L('맞대결에서 가장 많이 이긴 후보. 비기면 반 승으로 셉니다.',
+      'The option that wins the most head-to-heads, a draw counting half a win.')],
+    ['rawls', L('최소 수혜자 우선 (롤스)', 'Best for the worst off (Rawls)'), L('가장 낮은 순위가 가장 높은 후보. 누구에게도 꼴찌가 아닌 쪽이지만, 여럿이 크게 원하는 후보를 놓칠 수 있어요.',
+      'The option whose lowest place is highest. Nobody’s last, but it can miss an option many want much more.')],
   ],
-};
+});
 
 function renderOthers(picked) {
   const { poll, ballots } = state;
   const picks = otherRules(poll.kind, ballots, poll.options.length);
   const fair = picked.first;
   const same = (list) => list.length === fair.length && list.every((index) => fair.includes(index));
-  $('others').replaceChildren(...OTHER_RULES[poll.kind].map(([key, name, what]) => el('li', null,
+  $('others').replaceChildren(...otherRulesText()[poll.kind].map(([key, name, what]) => el('li', null,
     el('span', { class: 'rule-name' }, name),
     el('span', { class: 'fine' }, typeof what === 'function' ? what(unitOf(poll)) : what),
     el('span', { class: 'rule-pick' }, `→ ${picks[key].map((index) => nameOf(index)).join(', ')}`,
-      same(picks[key]) && el('span', { class: 'same' }, ' 이 페이지와 같아요')))));
+      same(picks[key]) && el('span', { class: 'same' }, L(' 이 페이지와 같아요', ' the same as this page'))))));
 }
 
 function renderHow() {
-  const spinner = LINKS ? '투표를 만든 사람이' : '그룹 ID와 PIN을 아는 사람 누구나';
+  const spinner = LINKS ? L('투표를 만든 사람이', 'the poll’s maker') : L('그룹 ID와 PIN을 아는 사람 누구나', 'anyone with the group ID and PIN');
   // Days, or times once the dates are split: the same sentences either way.
   const u = unitOf(state.poll);
+  const n = state.poll.options.length;
   const steps = state.poll.kind === 'date'
-    ? [
+    ? L([
       `✕(못 가요)가 가장 적은 ${u}만 남겨요. 가장 많은 사람이 올 수 있는 ${u}이에요. 여기서는 누구나 한 사람으로 셉니다.`,
       `그중 선호 점수가 가장 높은 ${u}이에요. 선호 점수는 ${thatUnit(state.poll, '그')} ○를 준 사람들의 마일리지를 더한 값이에요.`,
-      `마일리지는 모두 100%에서 시작해 ✕ 하나에 1/${state.poll.options.length}(후보 ${u === '날' ? '날짜 ' : ''}수), △ 하나에 그 절반씩 줄고, 남은 만큼이 그 사람 ○ 하나의 무게예요. 여러 ${u}을 열어 둔 사람의 ○는 더 무겁고, 그런 사람이 △를 준 ${u}은 그만큼 점수를 덜 받아요. ✕와 △는 남에게 맞춰 달라는 부탁이라 그만큼 마일리지가 드는 셈이에요.`,
+      `마일리지는 모두 100%에서 시작해 ✕ 하나에 1/${n}(후보 ${isSplit(state.poll) ? '' : '날짜 '}수), △ 하나에 그 절반씩 줄고, 남은 만큼이 그 사람 ○ 하나의 무게예요. 여러 ${u}을 열어 둔 사람의 ○는 더 무겁고, 그런 사람이 △를 준 ${u}은 그만큼 점수를 덜 받아요. ✕와 △는 남에게 맞춰 달라는 부탁이라 그만큼 마일리지가 드는 셈이에요.`,
       `그래도 같으면 공동 1위로 두고, 마감한 뒤 ${spinner} 공동 1위를 룰렛에 올려 돌려서 하나를 뽑아요.`,
       `뽑힌 ${u}에 ✕를 준 사람은 결정 바로 밑에 불참자로 이름이 나와요.`,
-    ]
-    : [
+    ], [
+      `Only the ${u}s the fewest cannot come to (✕ No) stay: the ${u}s the most can come to. Here everyone counts as one.`,
+      `Of those, the ${u} with the highest preference score, which adds up the mileage of those who gave it ○.`,
+      `Everyone’s mileage starts at 100%; each ✕ takes 1/${n} off it (${n} being the number of options) and each △ half that, and what is left weighs each of their ○. The ○ of someone who leaves many ${u}s open weighs more, and a ${u} they give △ loses more. ✕ and △ ask the others to fit around you, so they cost mileage.`,
+      `When that still leaves a tie, the options level for first wait for the roulette, which ${spinner} spins after the close to draw one.`,
+      `Whoever gave ✕ to the ${u} picked is named as absent right under the decision.`,
+    ])
+    : L([
       '모두가 모든 후보에 순위를 매겨요. 후보가 n개면 누구나 n-1점부터 0점까지를 한 번씩 주는 셈이라, 누구의 표든 무게가 같아요.',
       '맞대결에서 다른 모든 후보를 이기는 후보가 있으면(콩도르세 승자) 그 후보예요. 두 후보 가운데 한쪽을 더 위에 둔 사람이 많으면 그쪽이 이겨요.',
       '서로 물고 물리거나 비겨서 그런 후보가 없으면(콩도르세의 역설), 물고 물린 후보들 가운데 보르다 점수가 가장 높은 후보예요. 한 사람마다 아래에 둔 후보 하나에 1점씩 줘요.',
       `그래도 같으면 공동 1위로 두고, 마감한 뒤 ${spinner} 공동 1위를 룰렛에 올려 돌려서 하나를 뽑아요.`,
-    ];
-  steps.push('1위 하나만 고르고, 나머지 후보에는 순위를 매기지 않아요. 결과에는 후보마다 누가 무엇을 골랐는지만 보여요.',
-    '누가 무엇을 골랐는지는 마감한 뒤에 공개돼요. 남의 표를 보고 셈을 해서 투표하는 일을 막기 위해서예요.');
+    ], [
+      'Everyone ranks every option. With n options everyone hands out n−1 points down to 0, once each, so every ballot weighs the same.',
+      'An option that beats every other head to head (the Condorcet winner) is picked. Of two options, the one more voters put higher wins.',
+      'When there is none, because options go round in a circle or draw (the Condorcet paradox), the one in the circle with the highest Borda score is picked: a point from each voter for every option they put below it.',
+      `When that still leaves a tie, the options level for first wait for the roulette, which ${spinner} spins after the close to draw one.`,
+    ]);
+  steps.push(...L([
+    '1위 하나만 고르고, 나머지 후보에는 순위를 매기지 않아요. 결과에는 후보마다 누가 무엇을 골랐는지만 보여요.',
+    '누가 무엇을 골랐는지는 마감한 뒤에 공개돼요. 남의 표를 보고 셈을 해서 투표하는 일을 막기 위해서예요.',
+  ], [
+    'Only first place is picked; the other options are not ranked. The results show, for each option, who picked what.',
+    'Who picked what shows after the close, so that nobody votes by working out the others’ votes.',
+  ]));
   $('how-steps').replaceChildren(...steps.map((step) => el('li', null, step)));
 }
 
@@ -2308,10 +2421,11 @@ function renderResults() {
   $('result-cal').hidden = !shown || poll.kind !== 'date';
   $('paradox').hidden = true;
   if (!shown) {
-    $('results-summary').textContent = closed ? '' : `${ballots.length}명 투표 · 마감 뒤 공개`;
+    $('results-summary').textContent = closed ? '' : L(`${ballots.length}명 투표 · 마감 뒤 공개`, `${plural(ballots.length, 'vote')} · shown after the close`);
     $('results').replaceChildren(el('li', { class: 'empty' }, closed
-      ? '아무도 투표하지 않았어요.'
-      : `${ballots.length ? '' : '아직 아무도 투표하지 않았어요. '}누가 무엇을 골랐는지와 결과는 마감한 뒤에 모두에게 공개돼요. 그 전에는 누가 투표했는지만 보여요.`));
+      ? L('아무도 투표하지 않았어요.', 'Nobody voted.')
+      : L(`${ballots.length ? '' : '아직 아무도 투표하지 않았어요. '}누가 무엇을 골랐는지와 결과는 마감한 뒤에 모두에게 공개돼요. 그 전에는 누가 투표했는지만 보여요.`,
+        `${ballots.length ? '' : 'Nobody has voted yet. '}Who picked what, and the result, show to everyone after the close. Until then only who voted shows.`)));
     return;
   }
   const count = poll.options.length;
@@ -2319,7 +2433,8 @@ function renderResults() {
   // The option decided on first, then the others as the poll lists them.
   const decided = poll.decision?.index ?? null;
   const order = picked.tallies.filter((t) => t.index === decided).concat(picked.tallies.filter((t) => t.index !== decided));
-  $('results-summary').textContent = `${ballots.length}명 · 마감 결과${LINKS ? ' · 이 기기가 받은 투표' : ''}`;
+  $('results-summary').textContent = L(`${ballots.length}명 · 마감 결과${LINKS ? ' · 이 기기가 받은 투표' : ''}`,
+    `${plural(ballots.length, 'vote')} · final${LINKS ? ' · the votes this device has' : ''}`);
   if (poll.kind === 'date') {
     $('results').replaceChildren(...order.map((t) => dateResult(t, picked)));
     renderResultCalendar(picked);
@@ -2340,14 +2455,15 @@ function renderVoters() {
   $('voters').replaceChildren(...ballots.map((ballot) => {
     const editable = Boolean(keys[ballot.id]) && !poll.closedAt && state.draft?.ballotId !== ballot.id;
     return el('li', { class: editable ? null : 'plain' }, ballot.name,
-      weighed && ballot.grades && el('small', { class: 'mileage-tag' }, `마일리지 ${percent(mileage(ballot.grades))}`),
+      weighed && ballot.grades && el('small', { class: 'mileage-tag' }, L(`마일리지 ${percent(mileage(ballot.grades))}`, `mileage ${percent(mileage(ballot.grades))}`)),
       editable && el('button', {
-        type: 'button', class: 'ghost', 'aria-label': `${ballot.name} 님의 투표 고치기`,
+        type: 'button', class: 'ghost', 'aria-label': L(`${ballot.name} 님의 투표 고치기`, `Change ${ballot.name}'s vote`),
         onclick: () => editBallot(ballot.id),
-      }, '고치기'));
+      }, L('고치기', 'Change')));
   }));
   $('voters-note').hidden = state.sameNames.length === 0;
-  $('voters-note').textContent = `이름이 같은 투표가 여러 기기에서 들어왔어요: ${state.sameNames.join(', ')}. 가장 나중 것만 셉니다.`;
+  $('voters-note').textContent = L(`이름이 같은 투표가 여러 기기에서 들어왔어요: ${state.sameNames.join(', ')}. 가장 나중 것만 셉니다.`,
+    `Votes under the same name came from several devices: ${state.sameNames.join(', ')}. Only the latest counts.`);
 }
 
 // On the API anyone with the PIN may close the poll, so that it decides
@@ -2363,7 +2479,8 @@ function renderCloseRow() {
 async function onCloseNow(event) {
   const { poll } = state;
   if (!poll || poll.closedAt) return;
-  if (!window.confirm('지금 마감할까요? 마감하면 투표를 더 받지 않고 결과가 정해져요. 다시 여는 건 투표를 만든 사람만 할 수 있어요.')) return;
+  if (!window.confirm(L('지금 마감할까요? 마감하면 투표를 더 받지 않고 결과가 정해져요. 다시 여는 건 투표를 만든 사람만 할 수 있어요.',
+    'Close the poll now? Once closed, it takes no more votes and the result is settled. Only its maker can open it again.'))) return;
   await withBusy(event.currentTarget, async () => {
     try {
       reload(await api.close(poll.id, authOf(entryOf(poll.id))));
@@ -2372,7 +2489,7 @@ async function onCloseNow(event) {
         signedOut(error);
         return;
       }
-      say('close-message', error.message);
+      say('close-message', messageOf(error.message));
     }
   });
 }
@@ -2391,7 +2508,7 @@ async function adminCall(button, call, done) {
         updateEntry(poll.id, { adminKey: null });
         renderAdmin();
       }
-      say('admin-message', error.message);
+      say('admin-message', messageOf(error.message));
     }
   });
 }
@@ -2414,7 +2531,7 @@ async function onAdminKey(event) {
     renderPoll();
     $('admin').open = true;
   } catch (error) {
-    say('admin-message', error.status === 401 ? '관리 코드가 맞지 않아요.' : error.message);
+    say('admin-message', error.status === 401 ? L('관리 코드가 맞지 않아요.', 'The admin code is wrong.') : messageOf(error.message));
   }
 }
 
@@ -2424,71 +2541,82 @@ function renderAdmin() {
   const body = $('admin-body');
   if (!entry.adminKey) {
     body.replaceChildren(el('form', { class: 'admin-block', novalidate: true, onsubmit: onAdminKey },
-      el('p', { class: 'fine' }, '투표를 만든 기기에서는 이 메뉴가 바로 열려요. 다른 기기에서 쓰려면 투표를 만들 때 받은 관리 코드를 넣어 주세요.'),
-      el('label', { class: 'field' }, el('span', null, '관리 코드'),
+      el('p', { class: 'fine' }, L('투표를 만든 기기에서는 이 메뉴가 바로 열려요. 다른 기기에서 쓰려면 투표를 만들 때 받은 관리 코드를 넣어 주세요.',
+        'This menu opens by itself on the device that made the poll. To use it on another, enter the admin code the poll was made with.')),
+      el('label', { class: 'field' }, el('span', null, L('관리 코드', 'Admin code')),
         el('input', { id: 'admin-key-input', type: 'text', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false' })),
       el('p', { class: 'message', id: 'admin-message', role: 'alert' }),
-      el('div', { class: 'actions' }, el('button', { type: 'submit', class: 'ghost' }, '확인'))));
+      el('div', { class: 'actions' }, el('button', { type: 'submit', class: 'ghost' }, L('확인', 'OK')))));
     return;
   }
   const closed = Boolean(poll.closedAt);
   body.replaceChildren(
     el('div', { class: 'admin-block' },
-      el('h3', null, closed ? '다시 열기' : '마감하기'),
+      el('h3', null, closed ? L('다시 열기', 'Reopen') : L('마감하기', 'Close')),
       el('p', { class: 'fine' }, closed
-        ? '다시 열면 투표를 더 받고, 결정은 지워집니다. 지난 마감 시각도 지워집니다. 다시 마감했을 때 공동 1위가 같으면 룰렛 결과도 그대로예요.'
-        : '마감하면 투표를 더 받지 않고, 지금까지의 투표로 하나를 정합니다. 공동 1위면 마감한 뒤 룰렛을 돌려 하나를 뽑아요.'),
+        ? L('다시 열면 투표를 더 받고, 결정은 지워집니다. 지난 마감 시각도 지워집니다. 다시 마감했을 때 공동 1위가 같으면 룰렛 결과도 그대로예요.',
+          'Reopened, the poll takes votes again and its decision goes, as does a deadline that passed. Closed again on the same tie, it keeps the roulette’s draw.')
+        : L('마감하면 투표를 더 받지 않고, 지금까지의 투표로 하나를 정합니다. 공동 1위면 마감한 뒤 룰렛을 돌려 하나를 뽑아요.',
+          'Closed, the poll takes no more votes and decides by the votes so far. A tie for first is drawn by the roulette after the close.')),
       LINKS && el('p', { class: 'fine' }, closed
-        ? '다시 연 링크를 단톡방에 올려야 다른 사람에게도 열려요.'
-        : '마감하기 전에 단톡방에 올라온 링크를 모두 열어 투표를 합쳐 주세요. 마감한 뒤에는 마감 링크를 올려야 다른 사람에게도 마감돼요.'),
+        ? L('다시 연 링크를 단톡방에 올려야 다른 사람에게도 열려요.', 'Post the reopened link in the group chat for it to open for the others too.')
+        : L('마감하기 전에 단톡방에 올라온 링크를 모두 열어 투표를 합쳐 주세요. 마감한 뒤에는 마감 링크를 올려야 다른 사람에게도 마감돼요.',
+          'Before closing, open every link posted in the group chat to merge the votes. After closing, post the closing link for it to close for the others too.')),
       el('div', { class: 'actions' }, el('button', {
         type: 'button', class: closed ? 'ghost' : 'primary', id: 'admin-close',
         onclick: (event) => adminCall(event.currentTarget, closed ? api.reopen : api.close, reload),
-      }, closed ? '다시 열기' : '지금 마감하기'))),
+      }, closed ? L('다시 열기', 'Reopen') : L('지금 마감하기', 'Close now')))),
     ballots.length > 0 && el('div', { class: 'admin-block' },
-      el('h3', null, '투표 지우기'),
+      el('h3', null, L('투표 지우기', 'Take out votes')),
       el('p', { class: 'fine' }, closed
-        ? '마감된 동안에는 투표를 지울 수 없어요.'
-        : '잘못 들어간 투표나, 같은 사람이 다른 이름으로 두 번 한 투표를 지울 수 있어요.'),
+        ? L('마감된 동안에는 투표를 지울 수 없어요.', 'Votes cannot be taken out while the poll is closed.')
+        : L('잘못 들어간 투표나, 같은 사람이 다른 이름으로 두 번 한 투표를 지울 수 있어요.',
+          'Take out a vote that should not be there, or one person’s second vote under another name.')),
       el('ul', { class: 'voter-list' }, ballots.map((ballot) => el('li', null, ballot.name, el('button', {
-        type: 'button', class: 'ghost danger', disabled: closed, 'aria-label': `${ballot.name} 님의 투표 지우기`,
+        type: 'button', class: 'ghost danger', disabled: closed, 'aria-label': L(`${ballot.name} 님의 투표 지우기`, `Take out ${ballot.name}'s vote`),
         onclick: (event) => {
-          if (!window.confirm(`${ballot.name} 님의 투표를 지울까요?`)) return;
+          if (!window.confirm(L(`${ballot.name} 님의 투표를 지울까요?`, `Take out ${ballot.name}'s vote?`))) return;
           adminCall(event.currentTarget, (id, auth) => api.unvote(id, auth, ballot.id), reload);
         },
-      }, '지우기'))))),
+      }, L('지우기', 'Take out')))))),
     el('div', { class: 'admin-block' },
-      el('h3', null, '관리 코드'),
+      el('h3', null, L('관리 코드', 'Admin code')),
       el('p', { class: 'fine' }, LINKS
-        ? '다른 기기에서 이 메뉴를 쓰려면 이 코드가 필요해요. 이 코드가 있으면 마감하고 룰렛도 돌릴 수 있으니, 아무에게도 알려 주지 마세요.'
-        : '다른 기기에서 이 메뉴를 쓰려면 이 코드가 필요해요. 다른 사람에게는 알려 주지 마세요.'),
+        ? L('다른 기기에서 이 메뉴를 쓰려면 이 코드가 필요해요. 이 코드가 있으면 마감하고 룰렛도 돌릴 수 있으니, 아무에게도 알려 주지 마세요.',
+          'This menu needs this code on another device. With it anyone can close the poll and spin the roulette, so tell nobody.')
+        : L('다른 기기에서 이 메뉴를 쓰려면 이 코드가 필요해요. 다른 사람에게는 알려 주지 마세요.',
+          'This menu needs this code on another device. Do not tell it to anyone else.')),
       el('div', { class: 'key-row' }, el('code', null, entry.adminKey), el('button', {
         type: 'button', class: 'act', onclick: (event) => copyText(entry.adminKey, event.currentTarget),
-      }, '복사'))),
+      }, L('복사', 'Copy')))),
     !LINKS && el('div', { class: 'admin-block' },
-      el('h3', null, '투표 삭제'),
-      el('p', { class: 'fine' }, '투표와 모든 기록을 지금 서버에서 지웁니다. 되돌릴 수 없어요.'),
+      el('h3', null, L('투표 삭제', 'Delete the poll')),
+      el('p', { class: 'fine' }, L('투표와 모든 기록을 지금 서버에서 지웁니다. 되돌릴 수 없어요.',
+        'Deletes the poll and everything of it from the server now. It cannot be undone.')),
       el('div', { class: 'actions' }, el('button', {
         type: 'button', class: 'ghost danger', id: 'admin-delete',
         onclick: (event) => {
-          if (!window.confirm(`'${poll.title}' 투표와 모든 기록을 지울까요? 되돌릴 수 없어요.`)) return;
+          if (!window.confirm(L(`'${poll.title}' 투표와 모든 기록을 지울까요? 되돌릴 수 없어요.`,
+            `Delete '${poll.title}' and everything of it? It cannot be undone.`))) return;
           adminCall(event.currentTarget, api.remove, () => {
             forgetEntry(poll.id);
             state.poll = null;
             state.draft = null;
-            state.flash = `'${poll.title}' 투표를 지웠어요.`;
+            state.flash = L(`'${poll.title}' 투표를 지웠어요.`, `'${poll.title}' was deleted.`);
             navigate('');
           });
         },
-      }, '투표 삭제'))),
+      }, L('투표 삭제', 'Delete the poll')))),
     el('p', { class: 'message', id: 'admin-message', role: 'alert' }));
 }
 
 function leave() {
   const { id } = state.route;
   const ask = LINKS
-    ? '이 기기에서 이 투표를 지울까요? 이 기기가 받은 투표와 열쇠, PIN이 사라져요. 단톡방의 링크로 다시 열 수 있고, 만든 사람이라면 관리 코드도 필요해요.'
-    : '이 기기에서 이 투표의 열쇠와 PIN을 지울까요? 다시 들어오려면 PIN이 필요하고, 만든 사람이라면 관리 코드도 필요해요.';
+    ? L('이 기기에서 이 투표를 지울까요? 이 기기가 받은 투표와 열쇠, PIN이 사라져요. 단톡방의 링크로 다시 열 수 있고, 만든 사람이라면 관리 코드도 필요해요.',
+      'Forget this poll on this device? The votes it received, its key and PIN go. A link from the group chat opens it again, and its maker needs the admin code too.')
+    : L('이 기기에서 이 투표의 열쇠와 PIN을 지울까요? 다시 들어오려면 PIN이 필요하고, 만든 사람이라면 관리 코드도 필요해요.',
+      'Forget this poll’s key and PIN on this device? Getting back in takes the PIN, and its maker needs the admin code too.');
   if (!window.confirm(ask)) return;
   if (LINKS) api.remove(id);
   forgetEntry(id);
@@ -2516,8 +2644,9 @@ async function receive(text) {
     if (!entryOf(result.id)?.token) updateEntry(result.id, { token: 'link' });
     state.loadedAt = 0;
     state.notice = result.added
-      ? `링크에서 새 투표 ${result.added}개를 합쳤어요.`
-      : result.changed ? '링크에서 마감이나 룰렛 결과를 받았어요.' : '링크의 내용은 이미 이 기기에 다 있어요.';
+      ? L(`링크에서 새 투표 ${result.added}개를 합쳤어요.`, `Merged ${plural(result.added, 'new vote')} from the link.`)
+      : result.changed ? L('링크에서 마감이나 룰렛 결과를 받았어요.', 'The link brought a close or the roulette’s draw.')
+        : L('링크의 내용은 이미 이 기기에 다 있어요.', 'This device already has everything in the link.');
     navigate(`?g=${encodeURIComponent(result.id)}`, { replace: true });
     return true;
   }
@@ -2529,21 +2658,21 @@ async function receive(text) {
 async function onMerge() {
   const text = $('merge-input').value;
   if (payloadsIn(text).length === 0) {
-    say('merge-message', '붙여 넣은 글에서 투표 링크를 찾지 못했어요.');
+    say('merge-message', L('붙여 넣은 글에서 투표 링크를 찾지 못했어요.', 'No poll link was found in what was pasted.'));
     return;
   }
   const results = (await api.absorb(text)).filter((result) => result.id === state.poll.id);
   if (results.length === 0) {
-    say('merge-message', '이 투표의 링크가 아니에요.');
+    say('merge-message', L('이 투표의 링크가 아니에요.', 'That is not a link to this poll.'));
     return;
   }
   const added = results.reduce((sum, result) => sum + result.added, 0);
   const changed = results.some((result) => result.changed);
   $('merge-input').value = '';
   await refresh();
-  let said = '이미 이 기기에 다 있는 내용이에요.';
-  if (added) said = `새 투표 ${added}개를 합쳤어요.`;
-  else if (changed) said = '마감이나 룰렛 결과를 받았어요.';
+  let said = L('이미 이 기기에 다 있는 내용이에요.', 'This device already has all of it.');
+  if (added) said = L(`새 투표 ${added}개를 합쳤어요.`, `Merged ${plural(added, 'new vote')}.`);
+  else if (changed) said = L('마감이나 룰렛 결과를 받았어요.', 'Got a close or the roulette’s draw.');
   say('merge-message', said, true);
 }
 
@@ -2589,6 +2718,7 @@ function wire() {
     });
   }
   $('add-choice').addEventListener('click', addChoice);
+  $('lang-toggle').addEventListener('click', switchLang);
   $('slot-add').addEventListener('click', addTypedSlot);
   $('slot-input').addEventListener('keydown', (event) => onSlotKey(event, addTypedSlot));
   $('random-pin').addEventListener('click', randomPin);
@@ -2639,8 +2769,35 @@ function wire() {
   $('merge-submit').addEventListener('click', (event) => withBusy(event.currentTarget, onMerge));
 }
 
+// The toggle at the top right names the other language, in that language.
+function renderToggle() {
+  const toggle = $('lang-toggle');
+  const other = lang() === 'en' ? 'ko' : 'en';
+  toggle.textContent = other === 'en' ? 'English' : '한국어';
+  toggle.lang = other;
+  toggle.setAttribute('aria-label', other === 'en' ? 'Switch to English' : '한국어로 보기');
+}
+
+// Speaks the other language from now on, on this device, and draws the
+// view again in it, where the page was.
+function switchLang() {
+  setLang(lang() === 'en' ? 'ko' : 'en');
+  translateStatic();
+  renderToggle();
+  const at = window.scrollY;
+  const { view } = state.route;
+  if (view === 'home') showHome();
+  else if (view === 'create') showCreate();
+  else if (state.poll && state.poll.id === state.route.id && !$('poll-body').hidden) renderPoll({ quiet: true });
+  else showPoll(state.route.id);
+  renderFoot();
+  window.scrollTo(0, at);
+}
+
 async function main() {
   document.body.dataset.mode = LINKS ? 'links' : 'server';
+  translateStatic();
+  renderToggle();
   wire();
   if (!await receive(location.hash)) show();
   await loadHolidays();

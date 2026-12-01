@@ -129,8 +129,8 @@ jobs:
           grep -q "calc.js?v=$v" _site/skypass-cards/app.js
           sed -i "s|from './gen.js'|from './gen.js?v=$v'|" _site/sparemine/app.js
           grep -q "gen.js?v=$v" _site/sparemine/app.js
-          sed -i -E "s#from '\./(api|config|link)\.js'#from './\1.js?v=$v'#" _site/fair-pick/app.js
-          test "$(grep -c "\.js?v=$v'" _site/fair-pick/app.js)" -eq 8
+          sed -i -E "s#from '\./(api|config|i18n|link)\.js'#from './\1.js?v=$v'#" _site/fair-pick/app.js
+          test "$(grep -c "\.js?v=$v'" _site/fair-pick/app.js)" -eq 9
           https='^https://[A-Za-z0-9.-]+(:[0-9]+)?(/[A-Za-z0-9._~/-]*)?$'
           research="${FAIR_PICK_RESEARCH_API:-$FAIR_PICK_API}"
           for name in FAIR_PICK_API FAIR_PICK_RESEARCH_API; do
