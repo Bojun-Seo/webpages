@@ -31,7 +31,8 @@
 //    Borda's is Black's method (1958).
 //
 // The rule picks one option and ranks no others. When several are still
-// level, the poll's maker spins a roulette of them once it closes, and
+// level, a roulette of them is spun once the poll closes, by anyone with
+// the group ID and PIN on the API and by the poll's maker in links, and
 // `decide` goes with the option drawn.
 
 import { MEH, NO, YES } from './poll-rules.js';
@@ -215,8 +216,8 @@ export function tieKey(tied) {
 // lists the options the rule picks. When there are several, `draws` maps
 // the key of each set of options a roulette was spun for to the option
 // drawn: with one for this set, `index` is that option and `drawn` true;
-// without, `index` is null and `pending` true, for the maker to spin. Null
-// when nobody voted.
+// without, `index` is null and `pending` true, for the roulette to be
+// spun. Null when nobody voted.
 export function decide(kind, ballots, count, draws = {}) {
   if (ballots.length === 0) return null;
   const tied = [...pick(kind, ballots, count).first].sort((a, b) => a - b);

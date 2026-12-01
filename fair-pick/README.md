@@ -148,8 +148,8 @@ to 0 for the last, so no ballot weighs more than another and nobody can rule an 
 2. **The Condorcet paradox, settled by Borda.** Majorities can go round in a circle, as in
    rock-paper-scissors: A beats B, B beats C and C beats A, and no option beats every other. The
    rule then takes the options caught in the circle, the top cycle (Smith set), and of them the one
-   with the most Borda points, a point from each voter for every other option still in the running
-   they put below it. Borda adds every head-to-head contest up at once, so what goes round in the
+   with the most Borda points, a point from each voter for every other option of the poll they put
+   below it. Borda adds every head-to-head contest up at once, so what goes round in the
    circle cancels out (Saari), and a Condorcet winner else Borda's is Black's method (1958). Options
    that draw head to head are settled the same way.
 

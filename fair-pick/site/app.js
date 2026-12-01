@@ -1310,8 +1310,9 @@ function renderResearch() {
 
 // --- The roulette ------------------------------------------------------------
 
-// When a closed poll has several options first, its maker spins a roulette
-// of them. The button in the middle sets the wheel going; pressed again,
+// When a closed poll has several options first, a roulette of them is
+// spun, by anyone with the group ID and PIN on the API and by the poll's
+// maker in links. The button in the middle sets the wheel going; pressed again,
 // it asks the API, or in links this phone, to draw one, and the wheel
 // slows from the speed it has as a wheel on its axle does: drag, which
 // grows with the speed, takes most of it within the first seconds, and
@@ -1407,8 +1408,8 @@ function restingAngle(slot, count, inside = 0.18 + Math.random() * 0.64) {
   return ((-under % 360) + 360) % 360;
 }
 
-// A roulette of the options `tied`, with a button for its maker to spin it
-// (`spin`), or one for anyone to watch it land on `winner` again.
+// A roulette of the options `tied`, with a button to spin it for whoever
+// may (`spin`), or one for anyone to watch it land on `winner` again.
 function wheelOf(tied, { spin = false, winner = null }) {
   const { centre, radius } = WHEEL;
   const count = tied.length;
@@ -1571,8 +1572,9 @@ function pause(seconds) {
   return new Promise((wait) => setTimeout(wait, seconds * 1000));
 }
 
-// The maker's spin: up to speed, round and round until the button is
-// pressed again, then the draw and the slow stop on what it drew.
+// A spin, by anyone with the PIN on the API or by the maker in links: up
+// to speed, round and round until the button is pressed again, then the
+// draw and the slow stop on what it drew.
 async function spinWheel(view) {
   const { poll } = state;
   const { button } = view;

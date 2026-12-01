@@ -393,7 +393,8 @@ export class Poll {
       pinHash: await sha256(`${salt}:${body.pin}`),
       memberToken: randomKey(),
       adminHash: await sha256(adminKey),
-      // What the maker's roulette drew, by the options it was spun among.
+      // What the roulette drew, whoever spun it, by the options it was
+      // spun among.
       draws: {},
       // A poll that asks for research gives its record from here
       // (keepRecord), and its maker's device sends none.
