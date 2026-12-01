@@ -52,7 +52,9 @@ live](#where-the-polls-live) changes how a poll gets from one phone to another.
    The dates may be split into times, each date and time then an option of its own: 12월 5일
    11시, 12시 and 13시, or 아침, 점심 and 저녁, or 오전 and 오후. 시간대 gives every date the
    same times at once, from 오전·오후, 아침·점심·저녁, a grid of hours from 8시 to 22시, or names
-   typed in (19:30, 브런치) of up to twelve characters; 날짜만 takes them off again. Below it each
+   typed in (19:30, 브런치) of up to twelve characters. They come off every date at once as they
+   went on: a time's × takes it off every date, 모두 빼기 takes all of them off, and 날짜만 takes
+   off the times dates have of their own as well. Below it each
    date lists its times, each to leave out of that date alone or take back, and + 이날만 adds one
    that date alone has. A date whose times are all left out is a whole day. Times that all name an
    hour or a part of the day go in the order of the day; others keep the order they came in. A
@@ -271,8 +273,12 @@ record once it closes, its maker and every voter told before, and nothing that n
 
 - **What goes.** A record of the closed poll ([`common/site/research.js`](../common/site/research.js)):
   each voter's ✕ △ ○ for each option, the rows sorted so that the order the voters came in is
-  lost, and of each option only the weekday and whether the day is a public holiday. A time on a
-  date is an option like a whole day, and its name does not go. The API adds the month it arrived,
+  lost, and of each option only the weekday and whether the day is a public holiday. Read as a
+  table, options a, b, c, … by voters A, B, C, …, `answers[v][o]` is voter v's answer to option o:
+  0 for ✕, 1 for △, 2 for ○. The options are in the poll's order, the voters in none. Each time on
+  a date is an option of its own, a column apart from the others that day as a whole day is, and
+  its name does not go: a poll of 12월 25일 아침, 점심 and 저녁 and 12월 26일 has four columns,
+  `weekdays` [5, 5, 5, 6]. The API adds the month it arrived,
   and where it came from: `server` for a record it built itself, `device` for one a maker's device
   sent. No name, title, note, date, time, group ID, PIN, link or address goes, and only date polls
   give records.

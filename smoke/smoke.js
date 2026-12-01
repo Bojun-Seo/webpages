@@ -574,6 +574,12 @@ const checks = {
     await page.waitForSelector('#picker .cal-day');
     await page.click('#picker [data-focus="next"]');
     await page.click('#picker [data-focus="wd:5"]');
+    // Times put on every date at once come off every date at once.
+    await page.click('#slot-presets [data-focus="preset:2"]');
+    await page.click('#slot-list [data-focus="slot:clear"]');
+    if (await page.locator('#picked-list .slot-day').count() || await page.isVisible('#slot-list')) {
+      problems.push('fair-pick: 모두 빼기 leaves times on the dates');
+    }
     await page.click('#slot-presets [data-focus="preset:1"]');
     const days = await page.locator('#picked-list li').count();
     await page.locator('#picked-list li').first().locator('.slot-toggle', { hasText: '오후' }).click();

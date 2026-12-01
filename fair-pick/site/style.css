@@ -390,6 +390,8 @@ button.cal-wd { color: var(--ink); text-decoration: underline dotted; text-under
   color: var(--on-accent);
 }
 .slot-hours { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 0.3rem; }
+.chips .slot-clear button { background: var(--surface); color: var(--accent); font-weight: 600; }
+.chips .slot-clear button:hover { border-color: var(--accent); }
 .hour {
   padding: 0.4rem 0;
   border: 1px solid var(--line);

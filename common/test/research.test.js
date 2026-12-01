@@ -55,6 +55,33 @@ test('the record has the answers and each date\'s weekday and holiday, and nothi
   assert.equal(donationProblem(record), null);
 });
 
+test('the record takes each time on a date for an option of its own, each voter for a row', () => {
+  // Options a, b, c: the 25th's 아침, 점심 and 저녁; d: the 26th, whole.
+  const options = [
+    { date: '2026-12-25', slot: '아침' }, { date: '2026-12-25', slot: '점심' }, { date: '2026-12-25', slot: '저녁' },
+    { date: '2026-12-26' },
+  ];
+  // Voters A, B and C answer the three times of one day each differently.
+  const ballots = [
+    { name: '민수', grades: [YES, NO, MEH, YES] },
+    { name: '지영', grades: [NO, YES, MEH, MEH] },
+    { name: '현우', grades: [MEH, MEH, NO, YES] },
+  ];
+  const record = donationOf({ options, ballots }, { '2026-12-25': '성탄절' });
+  assert.deepEqual(record, {
+    v: RESEARCH_VERSION,
+    weekdays: [5, 5, 5, 6],
+    holidays: [1, 1, 1, 0],
+    answers: [[0, 2, 1, 1], [1, 1, 0, 2], [2, 0, 1, 2]],
+  });
+  // A row for each voter, a column for each option: every time apart.
+  for (const row of record.answers) assert.equal(row.length, options.length);
+  assert.equal(new Set(record.answers.map((row) => row.slice(0, 3).join(''))).size, 3);
+  const text = JSON.stringify(record);
+  for (const word of ['민수', '아침', '점심', '저녁', '2026', '성탄절']) assert.equal(text.includes(word), false, word);
+  assert.equal(donationProblem(record), null);
+});
+
 test('the record is the same whatever order the ballots came in, and holidays may be unknown', () => {
   const one = donationOf({ options: OPTIONS, ballots: BALLOTS }, {});
   const other = donationOf({ options: OPTIONS, ballots: [...BALLOTS].reverse() }, {});

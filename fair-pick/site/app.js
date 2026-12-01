@@ -688,11 +688,26 @@ function renderSlots() {
     }, hour);
   })));
   $('slot-list').hidden = state.slots.length === 0;
-  keepFocus($('slot-list'), () => $('slot-list').replaceChildren(...state.slots.map((slot) => el('li', null, el('button', {
-    type: 'button', 'data-focus': `slot:${slotKey(slot)}`, 'aria-label': `모든 날짜에서 ${slot} 빼기`,
-    onclick: () => removeSlot(slot),
-  }, slot, el('span', { class: 'x', 'aria-hidden': 'true' }, '×'))))), () => $('slot-input'));
+  keepFocus($('slot-list'), () => $('slot-list').replaceChildren(
+    ...state.slots.map((slot) => el('li', null, el('button', {
+      type: 'button', 'data-focus': `slot:${slotKey(slot)}`, 'aria-label': `모든 날짜에서 ${slot} 빼기`,
+      onclick: () => removeSlot(slot),
+    }, slot, el('span', { class: 'x', 'aria-hidden': 'true' }, '×')))),
+    el('li', { class: 'slot-clear' }, el('button', {
+      type: 'button', 'data-focus': 'slot:clear', 'aria-label': '모든 날짜에서 이 시간대들을 한 번에 빼기',
+      onclick: clearSlots,
+    }, '모두 빼기'))), () => $('slot-input'));
   renderPicked();
+}
+
+// Takes every time all dates have off all of them at once, as a preset
+// put them on; the times a date has of its own stay, and 날짜만 takes
+// those off too.
+function clearSlots() {
+  state.slots = [];
+  state.slotsOff = new Map();
+  say('slot-message');
+  renderSlots();
 }
 
 // The dates picked, each with its times once any date is split: those of
