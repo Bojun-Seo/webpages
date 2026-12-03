@@ -182,6 +182,9 @@ body[data-mode="server"] [data-only="links"] { display: none !important; }
 /* Research: the maker's question, each voter's answer, and what was sent */
 .check { display: flex; align-items: flex-start; gap: 0.5rem; font-size: 0.875rem; cursor: pointer; }
 .check input { flex: none; inline-size: 1rem; block-size: 1rem; margin: 0.2rem 0 0; accent-color: var(--accent); }
+/* A checkbox that heads its fieldset, as the slack's does, is as large as any heading. */
+legend .check { font-size: inherit; }
+legend .check input { margin-top: 0.25rem; }
 .research-note, .research-status { display: grid; gap: 0.5rem; background: var(--accent-soft); color: var(--ink); }
 .research-status pre {
   margin: 0;

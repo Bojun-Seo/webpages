@@ -68,11 +68,12 @@ live](#where-the-polls-live) changes how a poll gets from one phone to another.
    hour or a part of the day go in the order of the day; others keep the order they came in. A
    poll holds at most 62 options, a month of mornings and afternoons, and the form counts them.
 
-   A date poll's maker may tick 큰 모임 여유, slack for a big group, which the form leaves unticked
-   and says when to tick: for a group of seven voters or more, where one or two ✕ should not put
-   out a date many like, and best where the dates differ in who can come, weekdays and weekends
-   together; left alone for a small group that knows each other, or when one more there matters
-   most. [How the group's choice is made](#how-the-groups-choice-is-made) says what it does.
+   A date poll's maker may tick 몇 명 못 와도 괜찮아요 (7명에 1명까지), OK if a few can't come (1 in 7), which
+   the form leaves unticked and says when to tick: for a group of seven voters or more, where one
+   or two ✕ should not put out a date many like, and best where the dates differ in who can come,
+   weekdays and weekends together; left alone for a small group that knows each other, or when one
+   more there matters most. [How the group's choice is made](#how-the-groups-choice-is-made) says
+   what it does.
 
    Then the maker chooses the group ID and a PIN of four to eight digits; 무작위
    makes one, and the guessable ones, one digit over and over or digits counting up or down
@@ -126,10 +127,10 @@ ranks no others: a group that settles on one thing has no use for a second or th
 
 1. **Fewest ✕, with slack in a big group when its maker asks.** Only the dates the fewest cannot
    come to stay in the running, every voter counting one: a dinner is first for everyone who can
-   be there. A poll made with 큰 모임 여유 ticked keeps as well, for every seven voters, the dates
-   one more cannot come to, one more with 7 to 13 and two with 14 to 20, so that in a big group
-   no single ✕ puts a date out of the running; the date picked then leaves out at most a seventh
-   of the group more than it had to.
+   be there. A poll made with 몇 명 못 와도 괜찮아요 ticked keeps as well, for every seven voters,
+   the dates one more cannot come to, one more with 7 to 13 and two with 14 to 20, so that in a
+   big group no single ✕ puts a date out of the running; the date picked then leaves out at most
+   a seventh of the group more than it had to.
 2. **The highest preference score.** Of those, the date whose ○ weigh the most: the sum of the
    mileage of the voters who gave it ○. Every voter starts with a mileage of 100%; each ✕ they give
    takes 1/n off it and each △ half that, n being the number of dates, and what is left weighs
@@ -314,9 +315,9 @@ record once it closes, its maker and every voter told before, and nothing that n
   a date is an option of its own, a column apart from the others that day as a whole day is, and
   its name does not go: a poll of 12월 25일 아침, 점심 and 저녁 and 12월 26일 has four columns,
   `weekdays` [5, 5, 5, 6]. `slackEvery` is the slack the poll was counted with, so that research
-  tells the rules apart: 7 for a poll whose maker ticked 큰 모임 여유, which for every seven voters
-  also keeps the dates one more cannot come to, 10 for one made while every date poll had slack
-  for each ten voters, and 0 for one counted without. `v` is the record's version, 2
+  tells the rules apart: 7 for a poll whose maker ticked 몇 명 못 와도 괜찮아요, which for every seven
+  voters also keeps the dates one more cannot come to, 10 for one made while every date poll had
+  slack for each ten voters, and 0 for one counted without. `v` is the record's version, 2
   since records say the slack; a record kept as version 1 came from a poll counted without it. The
   API takes version 2 only: a page from before that sends version 1 tells its maker it could not
   send it, and the page opened anew sends it with 다시 보내기. A closed poll on the API whose
