@@ -354,6 +354,10 @@ const checks = {
     await page.waitForSelector('#picker .cal-day');
     if (!(await page.isVisible('#research-fieldset'))) problems.push('fair-pick does not tell the maker about research');
     if (await page.locator('#research-fieldset input').count()) problems.push('fair-pick still lets the maker leave research out');
+    // Slack for a big group is the maker's to ask for, unticked until then.
+    if (!(await page.isVisible('#slack-input'))) problems.push('fair-pick does not offer a date poll\'s maker slack for a big group');
+    else if (await page.isChecked('#slack-input')) problems.push('fair-pick makes a date poll with slack unless its maker says not to');
+    await page.check('#slack-input');
     await page.click('#picker [data-focus="next"]');
     await page.click('#picker [data-focus="wd:5"]');
     await page.fill('#title-input', '점검 연구');
@@ -361,6 +365,7 @@ const checks = {
     await page.fill('#pin-input', '48291573');
     await page.click('#create-submit');
     await page.waitForSelector('#poll-body:not([hidden])');
+    if (!/7명마다/.test(await page.textContent('#how-steps'))) problems.push('fair-pick does not say how a poll made with slack picks');
     if (!(await page.isVisible('#research-note'))) problems.push('fair-pick does not tell the voters about research');
     if (!/하지 않아도 돼요/.test(await page.textContent('#research-note'))) {
       problems.push('fair-pick does not tell the voters they need not vote in a poll they do not want in research');
@@ -381,7 +386,7 @@ const checks = {
     if (kept().length !== 1) problems.push(`fair-pick sent ${kept().length} records to research`);
     else if (/갑|을|점검|smoke/.test(JSON.stringify(record)) || record.answers.length !== 2) {
       problems.push(`fair-pick sent ${JSON.stringify(record)} to research`);
-    } else if (record.slackEvery !== 10) {
+    } else if (record.slackEvery !== 7) {
       problems.push(`fair-pick sent research a record without the slack its poll was counted with: ${JSON.stringify(record)}`);
     }
     await page.click('#research-status button');
@@ -566,7 +571,7 @@ const checks = {
       .filter(([name]) => name.startsWith('d:')).map(([, entry]) => entry);
     const [record] = kept();
     if (kept().length !== 1 || record.source !== 'server' || record.record.answers.length !== 2
-      || record.record.slackEvery !== 10 || /점검|못감|smoke/.test(JSON.stringify(record.record))) {
+      || record.record.slackEvery !== 0 || /점검|못감|smoke/.test(JSON.stringify(record.record))) {
       problems.push(`fair-pick: the API kept ${JSON.stringify(kept())} for research`);
     }
     const status = await page.textContent('#research-status').catch(() => '');
@@ -624,6 +629,7 @@ const checks = {
     await page.click('#new-link');
     await page.check('input[name="kind"][value="choice"]', { force: true });
     if (await foot()) problems.push('fair-pick: the form making a place poll says what date polls give to research');
+    if (await page.isVisible('#slack-input')) problems.push('fair-pick offers slack to a place poll, which counts no one absent');
     await page.fill('#title-input', '점검 장소');
     await page.locator('#choice-list input').nth(0).fill('가');
     await page.locator('#choice-list input').nth(1).fill('나');

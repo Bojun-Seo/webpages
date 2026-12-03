@@ -324,27 +324,34 @@ test('a link’s ballots that do not fit its poll are dropped, and a broken poll
   assert.throws(() => checked({ ...state, options: [{ date: '2026-02-30' }, { date: '2026-12-01' }] }, rules));
 });
 
-test('a date poll made in links is counted with its slack, and one from before with none', async () => {
-  const { a, made, admin } = await maker();
-  assert.equal(made.poll.slackEvery, 10);
+test('a date poll made in links has slack only when its maker asks, and keeps what it was made with', async () => {
+  const { a: plain, made: none } = await maker();
+  assert.equal(none.poll.slackEvery, undefined);
+  assert.equal('slackEvery' in plain.storage.read()['team-dinner'].state, false);
+  const { a, made, admin } = await maker({ slack: true });
+  assert.equal(made.poll.slackEvery, 7);
   const polls = a.storage.read();
   const { state } = polls['team-dinner'];
-  assert.equal(checked(state, rules).slackEvery, 10);
+  assert.equal(checked(state, rules).slackEvery, 7);
+  // A link made while every date poll had slack for each ten voters keeps it.
+  assert.equal(checked({ ...state, slackEvery: 10 }, rules).slackEvery, 10);
   // A link from before has none, nor does one that says something odd.
   const { slackEvery, ...before } = state;
-  assert.equal(slackEvery, 10);
+  assert.equal(slackEvery, 7);
   assert.equal('slackEvery' in checked(before, rules), false);
   for (const odd of [0, -10, 2.5, '10']) assert.equal('slackEvery' in checked({ ...state, slackEvery: odd }, rules), false);
-  // Ten ballots: one cannot come to the second date, which the other nine like.
-  const ten = Array.from({ length: 10 }, (_, k) => ({ i: `ballot${k}`, n: `투표자 ${k}`, g: k === 0 ? '201' : '121', t: NOW + k }));
-  a.storage.write({ ...polls, 'team-dinner': { ...polls['team-dinner'], state: { ...state, ballots: ten } } });
+  // Seven ballots: one cannot come to the second date, which the other six like.
+  const seven = Array.from({ length: 7 }, (_, k) => ({ i: `ballot${k}`, n: `투표자 ${k}`, g: k === 0 ? '201' : '121', t: NOW + k }));
+  a.storage.write({ ...polls, 'team-dinner': { ...polls['team-dinner'], state: { ...state, ballots: seven } } });
   assert.deepEqual((await a.client.close('team-dinner', admin)).poll.decision, { index: 1, tied: [1], drawn: false });
   const shut = a.storage.read();
   const { status } = shut['team-dinner'].state;
-  a.storage.write({ ...shut, 'team-dinner': { ...shut['team-dinner'], state: { ...before, ballots: ten, status } } });
-  const old = await a.client.load('team-dinner');
-  assert.equal(old.poll.slackEvery, undefined);
-  assert.deepEqual(old.poll.decision, { index: 0, tied: [0], drawn: false });
+  for (const [rule, index] of [[before, 0], [{ ...before, slackEvery: 10 }, 0]]) {
+    a.storage.write({ ...shut, 'team-dinner': { ...shut['team-dinner'], state: { ...rule, ballots: seven, status } } });
+    const old = await a.client.load('team-dinner');
+    assert.equal(old.poll.slackEvery, rule.slackEvery);
+    assert.deepEqual(old.poll.decision, { index, tied: [index], drawn: false });
+  }
 });
 
 test('the poll closes at its deadline unless its maker opens it again after', () => {

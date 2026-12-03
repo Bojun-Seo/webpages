@@ -7,13 +7,14 @@
 // would rather not) or ✕ (cannot come). The rule takes:
 //
 // 1. The dates the fewest cannot come to, every voter counting one, so that
-//    as many come as can. A poll made with slack (poll-rules.js,
-//    SLACK_EVERY) keeps as well every date at most one more cannot come to
-//    for each ten voters: one more with 10 to 19, two with 20 to 29, none
-//    below 10. The step takes a ✕ at its word, which suits a group whose
-//    members know each other; in a bigger group no one ✕ alone puts a date
-//    out of the running, and the date picked leaves out at most a tenth of
-//    the group more than it had to.
+//    as many come as can. The step takes a ✕ at its word, which suits a
+//    group whose members know each other. A poll whose maker asked for
+//    slack (poll-rules.js, SLACK_EVERY) keeps as well every date at most
+//    one more cannot come to for each seven voters: one more with 7 to 13,
+//    two with 14 to 20, none below 7. Then in a big group no one ✕ alone
+//    puts a date out of the running, and the date picked leaves out at most
+//    a seventh of the group more than it had to. A poll made while every
+//    date poll had slack keeps its one for each ten voters.
 // 2. Of those, the one with the highest preference score: the sum of the
 //    mileage of the voters who gave it ○. Every voter starts with a mileage
 //    of 1, which each ✕ they give cuts by 1/n and each △ by half of that,

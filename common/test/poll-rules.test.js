@@ -46,11 +46,18 @@ test('text loses hidden characters and extra spaces, and a note keeps its lines'
   assert.equal(nameKey(' Minsu  Kim '), 'minsu kim');
 });
 
-test('a date poll is made with the slack it is counted by, whatever its maker sends, and a choice poll with none', () => {
-  assert.equal(SLACK_EVERY, 10);
-  assert.equal(checkPoll(datePoll(), NOW).poll.slackEvery, SLACK_EVERY);
-  assert.equal(checkPoll(datePoll({ slackEvery: 3 }), NOW).poll.slackEvery, SLACK_EVERY);
-  const choice = { kind: 'choice', title: '회식 장소', options: ['고깃집', '횟집'], slackEvery: 3 };
+test('a date poll has slack only when its maker asks, then one for each seven voters, and a choice poll never', () => {
+  assert.equal(SLACK_EVERY, 7);
+  // Left alone, a date poll keeps the dates the fewest cannot come to.
+  assert.equal('slackEvery' in checkPoll(datePoll(), NOW).poll, false);
+  assert.equal(checkPoll(datePoll({ slack: true }), NOW).poll.slackEvery, SLACK_EVERY);
+  for (const slack of [false, 'true', 1, 7, null]) {
+    assert.equal('slackEvery' in checkPoll(datePoll({ slack }), NOW).poll, false, String(slack));
+  }
+  // No number the maker sends counts.
+  assert.equal('slackEvery' in checkPoll(datePoll({ slackEvery: 3 }), NOW).poll, false);
+  assert.equal(checkPoll(datePoll({ slack: true, slackEvery: 3 }), NOW).poll.slackEvery, SLACK_EVERY);
+  const choice = { kind: 'choice', title: '회식 장소', options: ['고깃집', '횟집'], slack: true, slackEvery: 3 };
   assert.equal('slackEvery' in checkPoll(choice, NOW).poll, false);
 });
 

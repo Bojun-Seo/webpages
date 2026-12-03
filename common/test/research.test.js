@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  LIMITS, MEH, NO, RESEARCH_IN, RESEARCH_OUT, YES, checkBallot, checkPoll, researchStatus,
+  LIMITS, MEH, NO, RESEARCH_IN, RESEARCH_OUT, SLACK_EVERY, YES, checkBallot, checkPoll, researchStatus,
 } from '../site/poll-rules.js';
 import { RESEARCH_VERSION, donationOf, donationProblem, isToken } from '../site/research.js';
 
@@ -94,11 +94,16 @@ test('the record is the same whatever order the ballots came in, and holidays ma
 });
 
 test('the record says the slack its poll was counted with, and 0 for a poll made with none', () => {
-  const slack = donationOf({ options: OPTIONS, ballots: BALLOTS, slackEvery: 10 }, {});
-  assert.equal(slack.slackEvery, 10);
+  const slack = donationOf({ options: OPTIONS, ballots: BALLOTS, slackEvery: SLACK_EVERY }, {});
+  assert.equal(slack.slackEvery, 7);
   assert.equal(donationProblem(slack), null);
+  // A poll made while every date poll had slack for each ten voters says so.
+  const ten = donationOf({ options: OPTIONS, ballots: BALLOTS, slackEvery: 10 }, {});
+  assert.equal(ten.slackEvery, 10);
+  assert.equal(donationProblem(ten), null);
   // Polls made with and without the slack give records research tells apart.
   assert.notDeepEqual(slack, donationOf({ options: OPTIONS, ballots: BALLOTS }, {}));
+  assert.notDeepEqual(slack, ten);
   for (const slackEvery of [undefined, 0, -1, 1.5, '10', null]) {
     assert.equal(donationOf({ options: OPTIONS, ballots: BALLOTS, slackEvery }, {}).slackEvery, 0, String(slackEvery));
   }
