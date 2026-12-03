@@ -123,7 +123,7 @@ function researchOf(poll, ballots) {
 // for research itself (`serverRecord`) is anyone's to see; the record's
 // ID and key, with what is kept under them, only its maker's (`admin`).
 function view(poll, ballots, admin = false) {
-  const { id, kind, title, note, options, createdAt, deadline, closedAt, decision, expiresAt } = poll;
+  const { id, kind, title, note, options, createdAt, deadline, closedAt, decision, expiresAt, slackEvery } = poll;
   const research = researchOf(poll, ballots);
   const donation = admin && poll.donation && {
     id: poll.donation.id,
@@ -134,6 +134,7 @@ function view(poll, ballots, admin = false) {
   return {
     poll: {
       id, kind, title, note, options, createdAt, deadline, closedAt, decision, expiresAt, research,
+      ...(slackEvery && { slackEvery }),
       ...(poll.serverRecord && { serverRecord: true }),
       ...(donation && { donation }),
     },
@@ -267,8 +268,10 @@ export class Poll {
     }
   }
 
+  // Counted with the slack the poll was made with, none for one made
+  // before the rule had any.
   decisionOf(poll, ballots) {
-    return decide(poll.kind, ballots, poll.options.length, poll.draws || {});
+    return decide(poll.kind, ballots, poll.options.length, poll.draws || {}, poll.slackEvery);
   }
 
   // Closes a poll whose deadline has passed; says whether it did.

@@ -315,6 +315,10 @@ export function checked(state, { KINDS, LIMITS, gradesFit, pointsOf, isDate }) {
       ? { date: option.date, ...(option.slot !== undefined && { slot: option.slot }) }
       : { label: option.label })),
     deadline: state.deadline,
+    // The slack a date poll is counted with, none for one made before the
+    // rule had any.
+    ...(state.kind === 'date' && Number.isInteger(state.slackEvery) && state.slackEvery > 0
+      && { slackEvery: state.slackEvery }),
     ...(state.kind === 'date' && state.research === true && { research: true }),
     createdAt: state.createdAt,
     seedHash: state.seedHash,
@@ -370,15 +374,16 @@ export function createLinkClient({ rules, decide, storage, now = Date.now, itera
     let decision = null;
     if (shut !== null && all.length > 0) {
       const drawn = Object.fromEntries(Object.entries(state.draws || {}).map(([key, draw]) => [key, draw.i]));
-      decision = decide(state.kind, all, state.options.length, drawn);
+      decision = decide(state.kind, all, state.options.length, drawn, state.slackEvery);
     }
-    const { kind, title, note, options, createdAt, deadline } = state;
+    const { kind, title, note, options, createdAt, deadline, slackEvery } = state;
     // Whether it may go to research, from every ballot that counts; which
     // voter said what stays out of the view.
     const research = rules.researchStatus(Boolean(state.research), counted(state, rules.nameKey).map((ballot) => ballot.r));
     return {
       poll: {
         id, kind, title, note, options, createdAt, deadline, closedAt: shut === null ? null : iso(shut), decision, research,
+        ...(slackEvery && { slackEvery }),
       },
       // Until the poll closes, who voted but not how.
       ballots: shut === null ? all.map(({ id: ballotId, name, at }) => ({ id: ballotId, name, at })) : all,

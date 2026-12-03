@@ -2,8 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { addDays } from '../site/calendar.js';
 import {
-  DATE_GRADES, LIMITS, MEH, NO, YES, checkBallot, checkPoll, cleanText, gradesFit, idProblem, nameKey, newPinProblem,
-  normalizeId, orderOf, pinProblem, pointsOf, weakPin,
+  DATE_GRADES, LIMITS, MEH, NO, SLACK_EVERY, YES, checkBallot, checkPoll, cleanText, gradesFit, idProblem, nameKey,
+  newPinProblem, normalizeId, orderOf, pinProblem, pointsOf, weakPin,
 } from '../site/poll-rules.js';
 
 // 20 November 2026, 10:00 in Korea.
@@ -44,6 +44,14 @@ test('text loses hidden characters and extra spaces, and a note keeps its lines'
   assert.equal(cleanText('저녁 7시\r\n\r\n\r\n 강남역 ', { lines: true }), '저녁 7시\n\n강남역');
   assert.equal(cleanText(42), '');
   assert.equal(nameKey(' Minsu  Kim '), 'minsu kim');
+});
+
+test('a date poll is made with the slack it is counted by, whatever its maker sends, and a choice poll with none', () => {
+  assert.equal(SLACK_EVERY, 10);
+  assert.equal(checkPoll(datePoll(), NOW).poll.slackEvery, SLACK_EVERY);
+  assert.equal(checkPoll(datePoll({ slackEvery: 3 }), NOW).poll.slackEvery, SLACK_EVERY);
+  const choice = { kind: 'choice', title: '회식 장소', options: ['고깃집', '횟집'], slackEvery: 3 };
+  assert.equal('slackEvery' in checkPoll(choice, NOW).poll, false);
 });
 
 test('a date poll keeps its dates sorted and turns down the past, the far future and repeats', () => {

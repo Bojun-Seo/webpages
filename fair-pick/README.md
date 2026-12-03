@@ -118,8 +118,11 @@ ranks no others: a group that settles on one thing has no use for a second or th
 
 ### Dates: ○, △ or ✕, and mileage
 
-1. **Fewest ✕.** Only the dates the fewest cannot come to stay in the running, every voter counting
-   one: a dinner is first for everyone who can be there.
+1. **Fewest ✕, with slack in a big group.** Only the dates the fewest cannot come to stay in the
+   running, every voter counting one: a dinner is first for everyone who can be there. With ten
+   voters or more, the dates one more cannot come to stay as well for every ten voters, one more
+   with 10 to 19 and two with 20 to 29, so that in a big group no single ✕ puts a date out of the
+   running; the date picked then leaves out at most a tenth of the group more than it had to.
 2. **The highest preference score.** Of those, the date whose ○ weigh the most: the sum of the
    mileage of the voters who gave it ○. Every voter starts with a mileage of 100%; each ✕ they give
    takes 1/n off it and each △ half that, n being the number of dates, and what is left weighs
@@ -127,11 +130,19 @@ ranks no others: a group that settles on one thing has no use for a second or th
    voter who leaves many dates open says more with each ○, and a date they give △ loses more, than
    one who shuts many. Giving △ to every date but a favourite, to push it, mostly spends the
    mileage that would have pushed it.
-3. **Absent, by name.** When the date picked is one someone gave ✕, the decision names them under
+3. **Fewer ✕ on a level score.** Of dates level on score, the one fewer cannot come to. Only the
+   slack keeps dates more cannot come to, so below ten voters this decides nothing. With it, a
+   date one voter cannot come to and another they can, everyone else answering both alike, are
+   level on score, and this keeps the one they can come to.
+4. **Absent, by name.** When the date picked is one someone gave ✕, the decision names them under
    it. A ✕ cast only to steer the date away is a claim made in front of the group: if that day is
    picked anyway, its maker is listed as absent, and everyone sees if they come after all.
 
 Each date gets one score, so the order never goes round in a circle.
+
+A poll keeps the rule it was made with. One made since the slack came in carries it as
+`slackEvery`, ten voters, which the API, the links and the page all count by; one made before has
+none and keeps the fewest ✕ alone, so that no poll comes out another way once the rule changes.
 
 A poll whose dates are split into times asks and decides the same way, each date and time one
 option: n counts them all, so 12월 5일 점심 and 12월 5일 저녁 are two, and the page speaks of times
@@ -175,10 +186,11 @@ along, so that any phone can close the poll, and a member set on it could unseal
 
 The tests check, on random ballots, that an option every voter puts below another is never
 picked, that a Condorcet winner always is, and that a date answered worse than another by one voter
-and better by none never is. Beside the result the page shows, for dates, the rule without
-mileage (every ○ one vote), the most ○ whoever cannot come, and the largest sum (utilitarian; ○ 2,
-△ 1); for options, the most first places (plurality), Borda alone, the most head-to-head wins
-(Copeland) and the best lowest place (Rawls's leximin).
+and better by none never is, with the slack or without. Beside the result the page shows, for
+dates, the rule without mileage (every ○ one vote, the same dates in the running), the most ○
+whoever cannot come, and the largest sum (utilitarian; ○ 2, △ 1); for options, the most first
+places (plurality), Borda alone, the most head-to-head wins (Copeland) and the best lowest place
+(Rawls's leximin).
 
 ## Where the polls live
 
@@ -417,7 +429,8 @@ npm test
   better given only the dates that person can make.
 - Mileage cannot tell a voter who has few free days from one who only says so; both say less with
   each ○. A false ✕ still counts against a date as a true one does, and is checked only by the
-  name under the decision and by the results staying hidden until the close.
+  name under the decision, by the results staying hidden until the close and, with ten voters or
+  more, by the slack: a date stays in the running against one more ✕ for every ten voters.
 - A voter can put the strongest rival of their favourite place last to bury it; with the results
   hidden until the close they cannot tell which one that is.
 - Borda points, which settle a circle or a draw between places, can shift when options much alike

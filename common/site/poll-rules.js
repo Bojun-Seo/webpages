@@ -28,6 +28,15 @@ export const NO = 0;
 export const MEH = 1;
 export const YES = 2;
 
+// A date poll keeps, besides the dates the fewest cannot come to, every
+// date at most one more cannot come to for each SLACK_EVERY voters
+// (social-choice.js, pickDate): one more with 10 to 19 voters, two with
+// 20 to 29, none below 10, so that in a big group no one ✕ alone puts a
+// date out of the running. A poll keeps the number it was made with, as
+// `slackEvery`, so that a rule changed later never counts it another way;
+// one made before the rule had slack has none and keeps the fewest only.
+export const SLACK_EVERY = 10;
+
 // A date poll's maker may ask, when making it, that once it closes the
 // voters' answers go to research without names (research.js). The page
 // tells each voter so above their answers, and that whoever does not want
@@ -236,8 +245,10 @@ function checkOptions(kind, options, today, lang) {
 // A new poll from what its maker entered, { kind, title, note, options,
 // deadline, research }, as { poll } or { problem }: candidate dates sorted,
 // the times on each in the order given, text cleaned, the deadline an ISO
-// time or null, and `research: true` only
-// for a date poll whose maker asked. `now` is the time in ms.
+// time or null, for a date poll the slack it is counted with
+// (`slackEvery`, SLACK_EVERY, whatever the maker sent), and
+// `research: true` only for a date poll whose maker asked. `now` is the
+// time in ms.
 export function checkPoll(input, now = Date.now(), lang = 'ko') {
   const kind = KINDS.includes(input?.kind) ? input.kind : null;
   if (!kind) return { problem: say(lang, '무엇을 정할지 골라 주세요.', 'Choose what is being decided.') };
@@ -257,7 +268,13 @@ export function checkPoll(input, now = Date.now(), lang = 'ko') {
     deadline = new Date(at).toISOString();
   }
   const research = kind === 'date' && input.research === true;
-  return { poll: { kind, title, note, options: options.options, deadline, ...(research && { research }) } };
+  return {
+    poll: {
+      kind, title, note, options: options.options, deadline,
+      ...(kind === 'date' && { slackEvery: SLACK_EVERY }),
+      ...(research && { research }),
+    },
+  };
 }
 
 // A ballot for `poll` from what the voter entered, { name, grades,

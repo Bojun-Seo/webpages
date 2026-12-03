@@ -240,6 +240,30 @@ test('a poll whose deadline passes closes by itself and decides', async () => {
   assert.equal(reopened.body.ballots[0].grades, undefined);
 });
 
+test('a date poll is counted with the slack it was made with, and one made before with none', async () => {
+  // One of ten cannot come to the second date, which the other nine like:
+  // with ten voters it stays in the running and wins on score.
+  const tenVote = async ({ call, token }) => {
+    await voteIn(call, token, '김민수', [2, 0, 1]);
+    for (let i = 1; i <= 9; i++) await voteIn(call, token, `투표자 ${i}`, [1, 2, 1]);
+  };
+  const now = await made();
+  assert.equal(now.poll.slackEvery, 10);
+  await tenVote(now);
+  const closed = await now.call('POST', '/polls/team-dinner/close', { token: now.token });
+  assert.deepEqual(closed.body.poll.decision, { index: 1, tied: [1], drawn: false });
+
+  const before = await made();
+  const object = before.env.POLLS.objects.get('team-dinner');
+  const stored = await object.storage.get('poll');
+  delete stored.slackEvery;
+  await object.storage.put('poll', stored);
+  await tenVote(before);
+  const shut = await before.call('POST', '/polls/team-dinner/close', { token: before.token });
+  assert.equal(shut.body.poll.slackEvery, undefined);
+  assert.deepEqual(shut.body.poll.decision, { index: 0, tied: [0], drawn: false });
+});
+
 test('a choice poll takes every option in its place and goes with the one that beats every other', async () => {
   const { call, token, adminKey } = await made({ kind: 'choice', options: ['고깃집', '횟집', '중식당'] });
   const vote = (name, grades) => call('PUT', '/polls/team-dinner/ballot', { token, body: { name, grades } });

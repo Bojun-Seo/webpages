@@ -1157,7 +1157,7 @@ function renderDecision() {
   }
   const { text, holiday } = optionOf(poll, index);
   // How the rule picked it, from the ballots it was decided by.
-  const picked = pick(poll.kind, ballots, poll.options.length);
+  const picked = pick(poll.kind, ballots, poll.options.length, poll.slackEvery);
   // Who said they cannot come on the day picked, named for all to see.
   const absent = poll.kind === 'date' ? ballots.filter((ballot) => ballot.grades?.[index] === NO) : [];
   box.className = 'decision';
@@ -2143,6 +2143,18 @@ function scoreText(score) {
   return String(Number(scoreOf(score, state.poll.options.length).toFixed(2)));
 }
 
+// What the slack let in, when the date `t` picked has more who cannot
+// come than the date the fewest cannot come to, from `picked`, what
+// pickDate() said: how many more, and why it stayed in the running.
+function slackNote(picked, t) {
+  const more = t.absent - picked.fewest;
+  if (more <= 0) return '';
+  const u = unitOf(state.poll);
+  const voters = state.ballots.length;
+  return L(` 못 오는 사람이 가장 적은 ${u}보다 ${more}명 많지만, ${voters}명이 투표해서 ${picked.slack}명 더까지는 함께 견줘요.`,
+    ` That is ${more} more absent than the best-attended ${u}: with ${plural(voters, 'voter')}, ${u}s with up to ${picked.slack} more are weighed together.`);
+}
+
 // Why option `index` was picked, from `picked`, what pick() said.
 function reason(picked, index) {
   const { poll } = state;
@@ -2153,12 +2165,21 @@ function reason(picked, index) {
         ? L(`투표한 사람이 모두 올 수 있는 ${unitOf(poll)}은 이것뿐이에요.`, `It is the only ${unitOf(poll)} everyone who voted can come to.`)
         : L(`못 오는 사람이 ${t.absent}명으로 가장 적어요.`, `The fewest cannot come: ${t.absent}.`);
     case 'score': {
+      // The most who cannot come to a date still in the running.
+      const most = picked.fewest + picked.slack;
+      const which = most === 0 ? L('모두 올 수 있는', 'everyone can come to')
+        : picked.slack === 0 ? L(`못 오는 사람이 가장 적은(${most}명)`, `the fewest cannot come to (${most})`)
+        : L(`못 오는 사람이 ${most}명 이하인`, `at most ${most} cannot come to`);
       const among = picked.pool.length === poll.options.length ? '' : L(
-        `${t.absent === 0 ? '모두 올 수 있는' : `못 오는 사람이 가장 적은(${t.absent}명)`} ${unitOf(poll)} ${picked.pool.length}개 가운데 `,
-        `Of the ${plural(picked.pool.length, unitOf(poll))} ${t.absent === 0 ? 'everyone can come to' : `the fewest cannot come to (${t.absent})`}, `);
+        `${which} ${unitOf(poll)} ${picked.pool.length}개 가운데 `,
+        `Of the ${plural(picked.pool.length, unitOf(poll))} ${which}, `);
       return L(`${among}선호 점수가 ${withRo(scoreText(t.score))} 가장 높아요.`,
-        `${among}${among ? 'it has' : 'It has'} the highest preference score, ${scoreText(t.score)}.`);
+        `${among}${among ? 'it has' : 'It has'} the highest preference score, ${scoreText(t.score)}.`) + slackNote(picked, t);
     }
+    case 'fewer':
+      return L(`선호 점수가 ${withRo(scoreText(t.score))} 같은 ${unitOf(poll)} ${picked.top.length}개 가운데 못 오는 사람이 ${t.absent}명으로 가장 적어요.`,
+        `Of the ${plural(picked.top.length, unitOf(poll))} level on preference score at ${scoreText(t.score)}, the fewest cannot come to it: ${t.absent}.`)
+        + slackNote(picked, t);
     case 'condorcet':
       return L('맞대결에서 다른 모든 후보를 이겨요 (콩도르세 승자).', 'It beats every other option head to head (the Condorcet winner).');
     case 'borda': {
@@ -2340,11 +2361,16 @@ function renderResultCalendar(picked) {
 }
 
 // Other well-known rules, what each picks, as the page speaks: a date
-// rule's text takes the word for the poll's options, a day or a time.
+// rule's text takes the word for the poll's options, a day or a time, and
+// `picked`, what pickDate() said, so that the rule without mileage names
+// the dates the slack lets in as this page's rule does.
 const otherRulesText = () => ({
   date: [
-    ['flat', L('마일리지 없이', 'Without mileage'), (u) => L(`못 오는 사람이 가장 적은 ${u} 가운데, 누구의 ○든 한 표로 세어 가장 많은 ${u}.`,
-      `Of the ${u}s the fewest cannot come to, the one with the most ○, each counting one vote, whoever gave it.`)],
+    ['flat', L('마일리지 없이', 'Without mileage'), (u, picked) => (picked.slack
+      ? L(`이 페이지처럼 못 오는 사람이 ${picked.fewest + picked.slack}명 이하인 ${u} 가운데, 누구의 ○든 한 표로 세어 가장 많은 ${u}. 같으면 못 오는 사람이 더 적은 ${u}이에요.`,
+        `Like this page, of the ${u}s at most ${picked.fewest + picked.slack} cannot come to, the one with the most ○, each counting one vote, whoever gave it; when level, the one fewer cannot come to.`)
+      : L(`못 오는 사람이 가장 적은 ${u} 가운데, 누구의 ○든 한 표로 세어 가장 많은 ${u}.`,
+        `Of the ${u}s the fewest cannot come to, the one with the most ○, each counting one vote, whoever gave it.`))],
     ['likes', L('○만 센다면', 'Counting ○ alone'), (u) => L(`못 오는 사람은 따지지 않고 ○가 가장 많은 ${u}.`,
       `The ${u} with the most ○, whoever cannot come.`)],
     ['sum', L('점수 합계 (공리주의)', 'Total score (utilitarian)'), (u) => L(`○ 2점, △ 1점, ✕ 0점을 모두 더한 값이 가장 큰 ${u}. 여럿의 작은 만족이 몇 사람의 불참을 덮을 수 있어요.`,
@@ -2364,12 +2390,12 @@ const otherRulesText = () => ({
 
 function renderOthers(picked) {
   const { poll, ballots } = state;
-  const picks = otherRules(poll.kind, ballots, poll.options.length);
+  const picks = otherRules(poll.kind, ballots, poll.options.length, poll.slackEvery);
   const fair = picked.first;
   const same = (list) => list.length === fair.length && list.every((index) => fair.includes(index));
   $('others').replaceChildren(...otherRulesText()[poll.kind].map(([key, name, what]) => el('li', null,
     el('span', { class: 'rule-name' }, name),
-    el('span', { class: 'fine' }, typeof what === 'function' ? what(unitOf(poll)) : what),
+    el('span', { class: 'fine' }, typeof what === 'function' ? what(unitOf(poll), picked) : what),
     el('span', { class: 'rule-pick' }, `→ ${picks[key].map((index) => nameOf(index)).join(', ')}`,
       same(picks[key]) && el('span', { class: 'same' }, L(' 이 페이지와 같아요', ' the same as this page'))))));
 }
@@ -2379,18 +2405,21 @@ function renderHow() {
   // Days, or times once the dates are split: the same sentences either way.
   const u = unitOf(state.poll);
   const n = state.poll.options.length;
+  // A poll made with slack lets in, for every `k` voters, a date one more
+  // cannot come to; one made before keeps the fewest only.
+  const k = state.poll.slackEvery || 0;
   const steps = state.poll.kind === 'date'
     ? L([
-      `✕(못 가요)가 가장 적은 ${u}만 남겨요. 가장 많은 사람이 올 수 있는 ${u}이에요. 여기서는 누구나 한 사람으로 셉니다.`,
+      `✕(못 가요)가 가장 적은 ${u}만 남겨요. 가장 많은 사람이 올 수 있는 ${u}이에요. 여기서는 누구나 한 사람으로 셉니다.${k ? ` 다만 투표한 사람이 ${k}명 이상이면 ${k}명마다 한 명씩 더 못 오는 ${u}까지 남겨요(${k}~${2 * k - 1}명이면 한 명, ${2 * k}~${3 * k - 1}명이면 두 명). 큰 모임에서 ✕ 하나 때문에 ${u}이 통째로 빠지지 않게 하려는 것이라, 고른 ${u}에 못 오는 사람이 가장 적은 ${u}보다 그만큼 많을 수 있어요.` : ''}`,
       `그중 선호 점수가 가장 높은 ${u}이에요. 선호 점수는 ${thatUnit(state.poll, '그')} ○를 준 사람들의 마일리지를 더한 값이에요.`,
       `마일리지는 모두 100%에서 시작해 ✕ 하나에 1/${n}(후보 ${isSplit(state.poll) ? '' : '날짜 '}수), △ 하나에 그 절반씩 줄고, 남은 만큼이 그 사람 ○ 하나의 무게예요. 여러 ${u}을 열어 둔 사람의 ○는 더 무겁고, 그런 사람이 △를 준 ${u}은 그만큼 점수를 덜 받아요. ✕와 △는 남에게 맞춰 달라는 부탁이라 그만큼 마일리지가 드는 셈이에요.`,
-      `그래도 같으면 공동 1위로 두고, 마감한 뒤 ${spinner} 공동 1위를 룰렛에 올려 돌려서 하나를 뽑아요.`,
+      `${k ? `선호 점수가 같으면 못 오는 사람이 더 적은 ${u}이에요. ` : ''}그래도 같으면 공동 1위로 두고, 마감한 뒤 ${spinner} 공동 1위를 룰렛에 올려 돌려서 하나를 뽑아요.`,
       `뽑힌 ${u}에 ✕를 준 사람은 결정 바로 밑에 불참자로 이름이 나와요.`,
     ], [
-      `Only the ${u}s the fewest cannot come to (✕ No) stay: the ${u}s the most can come to. Here everyone counts as one.`,
+      `Only the ${u}s the fewest cannot come to (✕ No) stay: the ${u}s the most can come to. Here everyone counts as one.${k ? ` With ${k} voters or more, ${u}s with one more absent for every ${k} voters stay too (one more with ${k} to ${2 * k - 1} voters, two with ${2 * k} to ${3 * k - 1}). In a big group no single ✕ knocks a ${u} out, so the ${u} picked may have that many more absent than the best-attended one.` : ''}`,
       `Of those, the ${u} with the highest preference score, which adds up the mileage of those who gave it ○.`,
       `Everyone’s mileage starts at 100%; each ✕ takes 1/${n} off it (${n} being the number of options) and each △ half that, and what is left weighs each of their ○. The ○ of someone who leaves many ${u}s open weighs more, and a ${u} they give △ loses more. ✕ and △ ask the others to fit around you, so they cost mileage.`,
-      `When that still leaves a tie, the options level for first wait for the roulette, which ${spinner} spins after the close to draw one.`,
+      `${k ? `Of ${u}s level on preference score, the one fewer cannot come to. ` : ''}When that still leaves a tie, the options level for first wait for the roulette, which ${spinner} spins after the close to draw one.`,
       `Whoever gave ✕ to the ${u} picked is named as absent right under the decision.`,
     ])
     : L([
@@ -2431,7 +2460,7 @@ function renderResults() {
     return;
   }
   const count = poll.options.length;
-  const picked = pick(poll.kind, ballots, count);
+  const picked = pick(poll.kind, ballots, count, poll.slackEvery);
   // The option decided on first, then the others as the poll lists them.
   const decided = poll.decision?.index ?? null;
   const order = picked.tallies.filter((t) => t.index === decided).concat(picked.tallies.filter((t) => t.index !== decided));

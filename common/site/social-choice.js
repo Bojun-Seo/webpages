@@ -7,7 +7,13 @@
 // would rather not) or ✕ (cannot come). The rule takes:
 //
 // 1. The dates the fewest cannot come to, every voter counting one, so that
-//    as many come as can.
+//    as many come as can. A poll made with slack (poll-rules.js,
+//    SLACK_EVERY) keeps as well every date at most one more cannot come to
+//    for each ten voters: one more with 10 to 19, two with 20 to 29, none
+//    below 10. The step takes a ✕ at its word, which suits a group whose
+//    members know each other; in a bigger group no one ✕ alone puts a date
+//    out of the running, and the date picked leaves out at most a tenth of
+//    the group more than it had to.
 // 2. Of those, the one with the highest preference score: the sum of the
 //    mileage of the voters who gave it ○. Every voter starts with a mileage
 //    of 1, which each ✕ they give cuts by 1/n and each △ by half of that,
@@ -15,6 +21,9 @@
 //    their ○. A voter who leaves many dates open says more with each ○,
 //    and a date they give △ loses more, than one who shuts many: ✕ and △
 //    cost what they ask of the others.
+// 3. Of those level on score, the one the fewest cannot come to. Only the
+//    slack keeps dates more cannot come to, so without it this never
+//    decides anything.
 //
 // A choice: every voter puts all the options in order, and so hands out
 // the same points as everyone else, n - 1 for the first down to 0 for the
@@ -124,15 +133,26 @@ export function cycleIn(set, wins) {
   return shortest;
 }
 
-// How the rule picks among the options of a date poll: `tallies`, each
-// date's { index, counts, absent, score } in the poll's order, `counts`
-// being how many gave it ✕, △ and ○, `absent` how many cannot come and
-// `score` its preference score in halves of 1/n (scoreOf reads it);
-// `pool`, the dates the fewest cannot come to; `first`, those of them with
-// the highest score; and `by`, what settled it: 'absent' when one date
-// alone has the fewest who cannot come, 'score' when the score picks one
-// of several, and 'tie' when it leaves several level.
-export function pickDate(ballots, count) {
+// How many more than the fewest may be unable to come to a date the rule
+// keeps: one for each `slackEvery` of the `voters`, none for a poll with
+// no slack (`slackEvery` 0 or missing).
+export function slackOf(voters, slackEvery) {
+  return slackEvery > 0 ? Math.floor(voters / slackEvery) : 0;
+}
+
+// How the rule picks among the options of a date poll counted with
+// `slackEvery` (none when left out): `tallies`, each date's { index,
+// counts, absent, score } in the poll's order, `counts` being how many
+// gave it ✕, △ and ○, `absent` how many cannot come and `score` its
+// preference score in halves of 1/n (scoreOf reads it); `fewest`, the
+// fewest who cannot come to a date; `slack`, how many more the first step
+// lets through; `pool`, the dates it keeps; `top`, those of them with the
+// highest score; `first`, those of these the fewest cannot come to; and
+// `by`, what settled it: 'absent' when the pool is one date, 'score' when
+// the score picks one of several, 'fewer' when dates level on score
+// differ in how many cannot come and that picks one, and 'tie' when
+// several are still level.
+export function pickDate(ballots, count, slackEvery = 0) {
   const halves = ballots.map((ballot) => mileageHalves(ballot.grades));
   const tallies = Array.from({ length: count }, (_, index) => {
     const counts = [0, 0, 0];
@@ -145,13 +165,17 @@ export function pickDate(ballots, count) {
     return { index, counts, absent: counts[NO], score };
   });
   const fewest = Math.min(...tallies.map((t) => t.absent));
-  const pool = tallies.filter((t) => t.absent === fewest).map((t) => t.index);
+  const slack = slackOf(ballots.length, slackEvery);
+  const pool = tallies.filter((t) => t.absent <= fewest + slack).map((t) => t.index);
   const best = Math.max(...pool.map((index) => tallies[index].score));
-  const first = pool.filter((index) => tallies[index].score === best);
+  const top = pool.filter((index) => tallies[index].score === best);
+  const least = Math.min(...top.map((index) => tallies[index].absent));
+  const first = top.filter((index) => tallies[index].absent === least);
   let by = 'tie';
   if (pool.length === 1) by = 'absent';
-  else if (first.length === 1) by = 'score';
-  return { tallies, pool, first, by };
+  else if (top.length === 1) by = 'score';
+  else if (first.length === 1) by = 'fewer';
+  return { tallies, fewest, slack, pool, top, first, by };
 }
 
 // A date's preference score as the sum of mileages it is: `score` halves
@@ -201,10 +225,10 @@ export function pickChoice(ballots, count) {
   };
 }
 
-// How the rule picks among the options of a `kind` poll, as pickDate or
-// pickChoice says.
-export function pick(kind, ballots, count) {
-  return kind === 'date' ? pickDate(ballots, count) : pickChoice(ballots, count);
+// How the rule picks among the options of a `kind` poll, as pickDate, with
+// the poll's `slackEvery`, or pickChoice says.
+export function pick(kind, ballots, count, slackEvery = 0) {
+  return kind === 'date' ? pickDate(ballots, count, slackEvery) : pickChoice(ballots, count);
 }
 
 // The key a draw among the options `tied` is kept under: "0,3,4".
@@ -217,10 +241,11 @@ export function tieKey(tied) {
 // the key of each set of options a roulette was spun for to the option
 // drawn: with one for this set, `index` is that option and `drawn` true;
 // without, `index` is null and `pending` true, for the roulette to be
-// spun. Null when nobody voted.
-export function decide(kind, ballots, count, draws = {}) {
+// spun. Null when nobody voted. A date poll is counted with its
+// `slackEvery`.
+export function decide(kind, ballots, count, draws = {}, slackEvery = 0) {
   if (ballots.length === 0) return null;
-  const tied = [...pick(kind, ballots, count).first].sort((a, b) => a - b);
+  const tied = [...pick(kind, ballots, count, slackEvery).first].sort((a, b) => a - b);
   if (tied.length === 1) return { index: tied[0], tied, drawn: false };
   const index = draws[tieKey(tied)];
   if (tied.includes(index)) return { index, tied, drawn: true };
@@ -236,8 +261,8 @@ function highest(all, value) {
 // What some other well-known rules would pick from the ballots of a `kind`
 // poll, each as the options that come first under it, several when they
 // are level. For dates:
-// - flat: the fewest ✕, then the most ○, every ○ one vote: the rule
-//   without mileage;
+// - flat: the rule without mileage, every ○ one vote: the same dates in
+//   the running, slack and all, then the most ○, then the fewest ✕;
 // - likes: the most ○, however many cannot come;
 // - sum: the largest sum of grades, ○ 2, △ 1 and ✕ 0 (utilitarian).
 // For choices:
@@ -245,16 +270,17 @@ function highest(all, value) {
 // - borda: the most Borda points against every other option (Borda);
 // - copeland: the most head-to-head wins, a draw counting half (Copeland);
 // - rawls: the best lowest place, then the next lowest (leximin).
-export function otherRules(kind, ballots, count) {
+export function otherRules(kind, ballots, count, slackEvery = 0) {
   if (ballots.length === 0 || count === 0) return null;
   const all = Array.from({ length: count }, (_, index) => index);
   const column = (index) => ballots.map((ballot) => ballot.grades[index]);
   const many = (index, grade) => column(index).filter((value) => value === grade).length;
   if (kind === 'date') {
-    const fewest = Math.min(...all.map((index) => many(index, NO)));
-    const pool = all.filter((index) => many(index, NO) === fewest);
+    const absent = (index) => many(index, NO);
+    const fewest = Math.min(...all.map(absent));
+    const pool = all.filter((index) => absent(index) <= fewest + slackOf(ballots.length, slackEvery));
     return {
-      flat: highest(pool, (index) => many(index, YES)),
+      flat: highest(highest(pool, (index) => many(index, YES)), (index) => -absent(index)),
       likes: highest(all, (index) => many(index, YES)),
       sum: highest(all, (index) => column(index).reduce((sum, grade) => sum + grade, 0)),
     };

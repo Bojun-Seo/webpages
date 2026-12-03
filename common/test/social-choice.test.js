@@ -2,8 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { pointsOf } from '../site/poll-rules.js';
 import {
-  bordaIn, cycleIn, decide, mileage, mileageHalves, otherRules, pairwise, pickChoice, pickDate, scoreOf, smithSet,
-  tieKey,
+  bordaIn, cycleIn, decide, mileage, mileageHalves, otherRules, pairwise, pickChoice, pickDate, scoreOf, slackOf,
+  smithSet, tieKey,
 } from '../site/social-choice.js';
 
 const [X, T, O] = [0, 1, 2];
@@ -66,6 +66,38 @@ test('a voter who gives △ to all but a favourite pushes it less than one who i
   const ballots = dates(open, picky);
   assert.deepEqual(firstOf(pickDate(ballots, 4)), [[0, 1, 2], 'tie']);
   assert.deepEqual(otherRules('date', ballots, 4).flat, [0, 1, 2, 3]);
+});
+
+test('slack lets in a date one more cannot come to for each ten voters, and none below ten', () => {
+  assert.deepEqual([0, 9, 10, 19, 20, 100].map((voters) => slackOf(voters, 10)), [0, 0, 1, 1, 2, 10]);
+  assert.equal(slackOf(30, 0), 0);
+  assert.equal(slackOf(30, undefined), 0);
+  // One voter cannot come to the second date, which the other nine like.
+  const nine = Array.from({ length: 9 }, () => [T, O]);
+  const ten = dates([O, X], ...nine);
+  assert.deepEqual(firstOf(pickDate(ten, 2)), [[0], 'absent']);
+  const picked = pickDate(ten, 2, 10);
+  assert.deepEqual(firstOf(picked), [[1], 'score']);
+  assert.deepEqual([picked.fewest, picked.slack, picked.pool], [0, 1, [0, 1]]);
+  assert.deepEqual(decide('date', ten, 2, {}, 10), { index: 1, tied: [1], drawn: false });
+  // Nine voters have no slack.
+  assert.deepEqual(firstOf(pickDate(dates([O, X], ...nine.slice(1)), 2, 10)), [[0], 'absent']);
+  // Two who cannot come: twenty voters let the date in, nineteen do not.
+  const eighteen = Array.from({ length: 18 }, () => [T, O]);
+  assert.deepEqual(firstOf(pickDate(dates([O, X], [O, X], ...eighteen), 2, 10)), [[1], 'score']);
+  assert.deepEqual(firstOf(pickDate(dates([O, X], [O, X], ...eighteen.slice(1)), 2, 10)), [[0], 'absent']);
+});
+
+test('of dates level on score, the one fewer cannot come to comes first', () => {
+  // Nine voters give ○ to the first two dates alike, and one of ten cannot
+  // come to the second.
+  const ballots = dates([T, X, T], ...Array.from({ length: 9 }, () => [O, O, T]));
+  const picked = pickDate(ballots, 3, 10);
+  assert.deepEqual(firstOf(picked), [[0], 'fewer']);
+  assert.deepEqual(picked.top, [0, 1]);
+  // Without slack the second date is out of the running at once.
+  assert.deepEqual(firstOf(pickDate(ballots, 3)), [[0], 'score']);
+  assert.deepEqual(decide('date', ballots, 3, {}, 10), { index: 0, tied: [0], drawn: false });
 });
 
 test('a closed poll level at the top waits for the roulette, and goes with what it drew for those very options', () => {
@@ -183,6 +215,25 @@ test('a date answered worse than another by one voter, and better by none, is ne
   }
 });
 
+test('with slack too, a date answered worse than another by one voter, and better by none, is never picked', () => {
+  const random = generator(13);
+  let raised = 0;
+  for (let round = 0; round < 400; round++) {
+    const voters = 1 + random(35);
+    const count = 2 + random(5);
+    const ballots = dates(...Array.from({ length: voters }, () => Array.from({ length: count }, () => random(3))));
+    // Option 0 copied with one ✕ or △ raised: a ✕ to △ leaves the score
+    // as it was, and only one fewer cannot come.
+    const raise = ballots.findIndex((ballot) => ballot.grades[0] < O);
+    if (raise < 0) continue;
+    const up = Math.min(O, ballots[raise].grades[0] + 1 + random(2));
+    for (const [voter, ballot] of ballots.entries()) ballot.grades.push(voter === raise ? up : ballot.grades[0]);
+    raised += 1;
+    assert.ok(!pickDate(ballots, count + 1, 10).first.includes(0), `round ${round}`);
+  }
+  assert.ok(raised > 300);
+});
+
 test('the top cycle holds the Condorcet winner alone, or every option caught in a circle or a draw', () => {
   assert.deepEqual(smithSet([0, 1, 2], pairwise(PARADOX, 3)), [0, 1, 2]);
   // An option every one of the circle beats stays out of it.
@@ -203,4 +254,15 @@ test('the other rules for dates count without mileage, ○ alone, and the sum of
   const ballots = dates([O, T, O], [O, T, T], [X, T, T]);
   assert.deepEqual(otherRules('date', ballots, 3), { flat: [2], likes: [0], sum: [0, 2] });
   assert.equal(otherRules('date', [], 3), null);
+});
+
+test('the rule without mileage keeps the dates the slack lets in, and of those level on ○ the one fewer cannot come to', () => {
+  // The first date has nine ○ and one ✕, the second five ○ and five △.
+  const ballots = dates([X, O], ...Array.from({ length: 4 }, () => [O, O]), ...Array.from({ length: 5 }, () => [O, T]));
+  assert.deepEqual(otherRules('date', ballots, 2).flat, [1]);
+  assert.deepEqual(otherRules('date', ballots, 2, 10).flat, [0]);
+  assert.deepEqual(pickDate(ballots, 2, 10).first, [0]);
+  // Nine ○ on each date; one voter cannot come to the first and would rather not the second.
+  const level = dates([X, T], ...Array.from({ length: 9 }, () => [O, O]));
+  assert.deepEqual(otherRules('date', level, 2, 10).flat, [1]);
 });
