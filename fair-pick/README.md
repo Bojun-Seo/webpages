@@ -298,7 +298,15 @@ record once it closes, its maker and every voter told before, and nothing that n
   0 for ✕, 1 for △, 2 for ○. The options are in the poll's order, the voters in none. Each time on
   a date is an option of its own, a column apart from the others that day as a whole day is, and
   its name does not go: a poll of 12월 25일 아침, 점심 and 저녁 and 12월 26일 has four columns,
-  `weekdays` [5, 5, 5, 6]. The API adds the month it arrived,
+  `weekdays` [5, 5, 5, 6]. `slackEvery` is the slack the poll was counted with, so that research
+  tells the rules apart: 10 for a poll made since the slack, which for every ten voters also keeps
+  the dates one more cannot come to, 0 for one made before, counted without. `v` is the record's version, 2
+  since records say the slack; a record kept as version 1 came from a poll counted without it. The
+  API takes version 2 only: a page from before that sends version 1 tells its maker it could not
+  send it, and the page opened anew sends it with 다시 보내기. A closed poll on the API whose
+  record was kept as version 1 has it kept again as version 2, under the same ID, the next time
+  anyone opens the poll, and in links the maker's device sends it again the next time it opens the
+  closed poll. The API adds the month it arrived,
   and where it came from: `server` for a record it built itself, `device` for one a maker's device
   sent. No name, title, note, date, time, group ID, PIN, link or address goes, and only date polls
   give records.

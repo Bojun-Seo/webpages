@@ -239,7 +239,7 @@ export class Poll {
     if (!poll.serverRecord) return;
     const donation = poll.donation || { id: randomKey(18), key: randomKey(18), record: null };
     const want = poll.closedAt && researchOf(poll, ballots) === 'ok' && !donation.withdrawn
-      ? donationOf({ options: poll.options, ballots }, HOLIDAYS.dates)
+      ? donationOf({ options: poll.options, ballots, slackEvery: poll.slackEvery }, HOLIDAYS.dates)
       : null;
     if (JSON.stringify(want) === JSON.stringify(donation.record || null)) return;
     const answer = want

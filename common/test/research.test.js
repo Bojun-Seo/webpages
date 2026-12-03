@@ -42,13 +42,14 @@ test('a poll goes to research only when every ballot, two or more, went along', 
   assert.equal(researchStatus(true, []), 'few');
 });
 
-test('the record has the answers and each date\'s weekday and holiday, and nothing else', () => {
+test('the record has the answers, each date\'s weekday and holiday, and the slack, and nothing else', () => {
   const record = donationOf({ options: OPTIONS, ballots: BALLOTS }, { '2026-12-25': '성탄절' });
   assert.deepEqual(record, {
     v: RESEARCH_VERSION,
     weekdays: [4, 5, 6],
     holidays: [0, 1, 0],
     answers: [[0, 2, 2], [1, 2, 0], [2, 1, 0]],
+    slackEvery: 0,
   });
   const text = JSON.stringify(record);
   for (const word of ['민수', '지영', '현우', 'b1', '2026', '성탄절']) assert.equal(text.includes(word), false, word);
@@ -73,6 +74,7 @@ test('the record takes each time on a date for an option of its own, each voter 
     weekdays: [5, 5, 5, 6],
     holidays: [1, 1, 1, 0],
     answers: [[0, 2, 1, 1], [1, 1, 0, 2], [2, 0, 1, 2]],
+    slackEvery: 0,
   });
   // A row for each voter, a column for each option: every time apart.
   for (const row of record.answers) assert.equal(row.length, options.length);
@@ -91,11 +93,32 @@ test('the record is the same whatever order the ballots came in, and holidays ma
   assert.equal(donationProblem(unknown), null);
 });
 
+test('the record says the slack its poll was counted with, and 0 for a poll made with none', () => {
+  const slack = donationOf({ options: OPTIONS, ballots: BALLOTS, slackEvery: 10 }, {});
+  assert.equal(slack.slackEvery, 10);
+  assert.equal(donationProblem(slack), null);
+  // Polls made with and without the slack give records research tells apart.
+  assert.notDeepEqual(slack, donationOf({ options: OPTIONS, ballots: BALLOTS }, {}));
+  for (const slackEvery of [undefined, 0, -1, 1.5, '10', null]) {
+    assert.equal(donationOf({ options: OPTIONS, ballots: BALLOTS, slackEvery }, {}).slackEvery, 0, String(slackEvery));
+  }
+  // A record as version 1 made it, with no slack in it, is not taken any more.
+  const { slackEvery, ...old } = slack;
+  assert.equal(donationProblem({ ...old, v: 1 }), 'version');
+});
+
 test('a record that does not fit is turned down', () => {
   const good = donationOf({ options: OPTIONS, ballots: BALLOTS }, {});
   assert.equal(donationProblem(null), 'not a record');
   assert.equal(donationProblem({ ...good, title: '송년회' }), 'unknown field');
-  assert.equal(donationProblem({ ...good, v: 2 }), 'version');
+  assert.equal(donationProblem({ ...good, v: 1 }), 'version');
+  assert.equal(donationProblem({ ...good, v: RESEARCH_VERSION + 1 }), 'version');
+  const { slackEvery, ...none } = good;
+  assert.equal(donationProblem(none), 'slack');
+  for (const bad of [-1, 1.5, '10', null, LIMITS.ballots + 1]) {
+    assert.equal(donationProblem({ ...good, slackEvery: bad }), 'slack', String(bad));
+  }
+  assert.equal(donationProblem({ ...good, slackEvery: LIMITS.ballots }), null);
   assert.equal(donationProblem({ ...good, weekdays: [4] }), 'dates');
   assert.equal(donationProblem({ ...good, weekdays: Array(LIMITS.options.date + 1).fill(1) }), 'dates');
   assert.equal(donationProblem({ ...good, weekdays: [4, 5, 7] }), 'weekdays');

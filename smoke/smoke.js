@@ -381,6 +381,8 @@ const checks = {
     if (kept().length !== 1) problems.push(`fair-pick sent ${kept().length} records to research`);
     else if (/갑|을|점검|smoke/.test(JSON.stringify(record)) || record.answers.length !== 2) {
       problems.push(`fair-pick sent ${JSON.stringify(record)} to research`);
+    } else if (record.slackEvery !== 10) {
+      problems.push(`fair-pick sent research a record without the slack its poll was counted with: ${JSON.stringify(record)}`);
     }
     await page.click('#research-status button');
     await page.waitForFunction(() => /지웠어요/.test(document.getElementById('research-status').textContent));
@@ -564,7 +566,7 @@ const checks = {
       .filter(([name]) => name.startsWith('d:')).map(([, entry]) => entry);
     const [record] = kept();
     if (kept().length !== 1 || record.source !== 'server' || record.record.answers.length !== 2
-      || /점검|못감|smoke/.test(JSON.stringify(record.record))) {
+      || record.record.slackEvery !== 10 || /점검|못감|smoke/.test(JSON.stringify(record.record))) {
       problems.push(`fair-pick: the API kept ${JSON.stringify(kept())} for research`);
     }
     const status = await page.textContent('#research-status').catch(() => '');

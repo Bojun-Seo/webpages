@@ -1220,7 +1220,7 @@ function researchRecord() {
   const { poll, ballots } = state;
   if (!poll.closedAt || poll.kind !== 'date' || poll.research !== 'ok') return null;
   if (!ballots.every((ballot) => Array.isArray(ballot.grades))) return null;
-  return donationOf({ options: poll.options, ballots }, state.holidaysLoaded ? state.holidays : null);
+  return donationOf({ options: poll.options, ballots, slackEvery: poll.slackEvery }, state.holidaysLoaded ? state.holidays : null);
 }
 
 async function syncResearch({ retry = false } = {}) {

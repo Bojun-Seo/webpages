@@ -336,8 +336,9 @@ test('a path that is no route says so', async () => {
   assert.equal((await call('GET', '/polls/%E0%A4%A')).status, 401);
 });
 
-// What a phone sends for research: a random ID and key, and the record.
-const RECORD = { v: 1, weekdays: [4, 5, 4], holidays: [0, 0, 0], answers: [[0, 2, 2], [2, 1, 0]] };
+// What a phone sends for research: a random ID and key, and the record,
+// here of a poll made with the slack of today.
+const RECORD = { v: 2, weekdays: [4, 5, 4], holidays: [0, 0, 0], answers: [[0, 2, 2], [2, 1, 0]], slackEvery: 10 };
 const ID = 'donation-id-0123456789';
 const KEY = 'donation-key-0123456789';
 
@@ -437,7 +438,9 @@ test('a date poll split into times keeps them, and its record takes each time fo
   const closed = await call('POST', '/polls/team-dinner/close', { token });
   assert.equal(closed.body.poll.decision.index, 2);
   const [kept] = researchIn(env).records.values();
-  assert.deepEqual(kept.record, { v: 1, weekdays: [5, 5, 6], holidays: [0, 0, 0], answers: [[0, 2, 2], [2, 0, 1]] });
+  assert.deepEqual(kept.record, {
+    v: 2, weekdays: [5, 5, 6], holidays: [0, 0, 0], answers: [[0, 2, 2], [2, 0, 1]], slackEvery: 10,
+  });
 });
 
 test('a poll whose deadline passes keeps its record, though nobody opens it again', async () => {
@@ -454,6 +457,32 @@ test('a poll whose deadline passes keeps its record, though nobody opens it agai
   assert.equal(kept.source, 'server');
   assert.deepEqual(kept.record, RECORD);
   assert.equal(await object.storage.getAlarm(), clock.now + KEEP);
+});
+
+test('a poll made before the slack says so in its record, and one kept as version 1 is kept again', async () => {
+  const { call, env, token } = await made({ research: true });
+  const object = env.POLLS.objects.get('team-dinner');
+  const stored = await object.storage.get('poll');
+  delete stored.slackEvery;
+  await object.storage.put('poll', stored);
+  await voteIn(call, token, '김민수', [2, 1, 0]);
+  await voteIn(call, token, '이영희', [0, 2, 2]);
+  await call('POST', '/polls/team-dinner/close', { token });
+  const none = { ...RECORD, slackEvery: 0 };
+  const [[id, kept]] = researchIn(env).records;
+  assert.deepEqual(kept.record, none);
+
+  // As version 1 kept it, without the slack.
+  const { slackEvery, ...old } = { ...none, v: 1 };
+  const research = env.POLLS.objects.get('~research').storage;
+  await research.put(`d:${id}`, { ...kept, record: old });
+  const poll = await object.storage.get('poll');
+  await object.storage.put('poll', { ...poll, donation: { ...poll.donation, record: old } });
+  // The next call anyone makes on the poll keeps it again, under the same ID.
+  await call('GET', '/polls/team-dinner', { token });
+  assert.deepEqual(researchIn(env).records.get(id).record, none);
+  assert.equal(researchIn(env).records.get(id).month, kept.month);
+  assert.deepEqual((await object.storage.get('poll')).donation.record, none);
 });
 
 test('a poll keeps no record when too few voted, or when it was made before polls kept their own', async () => {
@@ -485,6 +514,9 @@ test('a record is kept once under its ID, replaced with its key, and taken back 
   assert.equal(again.status, 200);
   const other = await call('POST', '/donations', { body: { id: ID, key: 'another-key-0123456789', record: RECORD } });
   assert.equal(other.status, 409);
+  // A page from before, whose record does not say the slack, is turned down.
+  const { slackEvery, ...old } = { ...RECORD, v: 1 };
+  assert.equal((await call('POST', '/donations', { body: { id: ID, key: KEY, record: old } })).status, 400);
   assert.equal((await call('DELETE', `/donations/${ID}`)).status, 403);
   assert.equal((await call('DELETE', `/donations/${ID}`, { donationKey: 'another-key-0123456789' })).status, 403);
   assert.equal((await call('DELETE', `/donations/${ID}`, { donationKey: KEY })).status, 200);
