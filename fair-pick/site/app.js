@@ -2417,13 +2417,13 @@ function renderHow() {
     ? L([
       `✕(못 가요)가 가장 적은 ${u}만 남겨요. 가장 많은 사람이 올 수 있는 ${u}이에요. 여기서는 누구나 한 사람으로 셉니다.${k ? ` 다만 이 투표는 몇 명 못 와도 괜찮은 투표예요. 투표한 사람이 ${k}명 이상이면 ${k}명마다 한 명씩 더 못 오는 ${u}까지 남겨요(${k}~${2 * k - 1}명이면 한 명, ${2 * k}~${3 * k - 1}명이면 두 명). 큰 모임에서 ✕ 하나 때문에 ${u}이 통째로 빠지지 않게 하려는 것이라, 고른 ${u}에 못 오는 사람이 가장 적은 ${u}보다 그만큼 많을 수 있어요.` : ''}`,
       `그중 선호 점수가 가장 높은 ${u}이에요. 선호 점수는 ${thatUnit(state.poll, '그')} ○를 준 사람들의 마일리지를 더한 값이에요.`,
-      `마일리지는 모두 100%에서 시작해 ✕ 하나에 1/${n}(후보 ${isSplit(state.poll) ? '' : '날짜 '}수), △ 하나에 그 절반씩 줄고, 남은 만큼이 그 사람 ○ 하나의 무게예요. 여러 ${u}을 열어 둔 사람의 ○는 더 무겁고, 그런 사람이 △를 준 ${u}은 그만큼 점수를 덜 받아요. ✕와 △는 남에게 맞춰 달라는 부탁이라 그만큼 마일리지가 드는 셈이에요.`,
+      `마일리지는 모두 100%에서 시작해 ✕ 하나에 1/${n}(후보 ${isSplit(state.poll) ? '' : '날짜 '}수), △ 하나에 그 절반씩 줄고, 남은 만큼이 그 사람 ○ 하나의 무게예요. 여러 ${u}을 열어 둔 사람의 ○는 더 무겁고, 그런 사람이 △를 준 ${u}은 그만큼 점수를 덜 받아요. ✕는 1단계에서 누구나 한 사람으로 온전히 세고, 마일리지가 재는 것은 그다음 선호뿐이에요.`,
       `${k ? `선호 점수가 같으면 못 오는 사람이 더 적은 ${u}이에요. ` : ''}그래도 같으면 공동 1위로 두고, 마감한 뒤 ${spinner} 공동 1위를 룰렛에 올려 돌려서 하나를 뽑아요.`,
       `뽑힌 ${u}에 ✕를 준 사람은 결정 바로 밑에 불참자로 이름이 나와요.`,
     ], [
       `Only the ${u}s the fewest cannot come to (✕ No) stay: the ${u}s the most can come to. Here everyone counts as one.${k ? ` In this poll it is OK if a few can’t come: with ${k} voters or more, ${u}s with one more absent for every ${k} voters stay too (one more with ${k} to ${2 * k - 1} voters, two with ${2 * k} to ${3 * k - 1}). In a big group no single ✕ knocks a ${u} out, so the ${u} picked may have that many more absent than the best-attended one.` : ''}`,
       `Of those, the ${u} with the highest preference score, which adds up the mileage of those who gave it ○.`,
-      `Everyone’s mileage starts at 100%; each ✕ takes 1/${n} off it (${n} being the number of options) and each △ half that, and what is left weighs each of their ○. The ○ of someone who leaves many ${u}s open weighs more, and a ${u} they give △ loses more. ✕ and △ ask the others to fit around you, so they cost mileage.`,
+      `Everyone’s mileage starts at 100%; each ✕ takes 1/${n} off it (${n} being the number of options) and each △ half that, and what is left weighs each of their ○. The ○ of someone who leaves many ${u}s open weighs more, and a ${u} they give △ loses more. A ✕ counts in full in step 1, where everyone counts as one; mileage weighs only the preference that comes next.`,
       `${k ? `Of ${u}s level on preference score, the one fewer cannot come to. ` : ''}When that still leaves a tie, the options level for first wait for the roulette, which ${spinner} spins after the close to draw one.`,
       `Whoever gave ✕ to the ${u} picked is named as absent right under the decision.`,
     ])

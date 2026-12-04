@@ -134,10 +134,13 @@ ranks no others: a group that settles on one thing has no use for a second or th
 2. **The highest preference score.** Of those, the date whose ○ weigh the most: the sum of the
    mileage of the voters who gave it ○. Every voter starts with a mileage of 100%; each ✕ they give
    takes 1/n off it and each △ half that, n being the number of dates, and what is left weighs
-   each of their ○. ✕ and △ ask the others to fit around the voter, so they cost what they ask: a
-   voter who leaves many dates open says more with each ○, and a date they give △ loses more, than
-   one who shuts many. Giving △ to every date but a favourite, to push it, mostly spends the
-   mileage that would have pushed it.
+   each of their ○. A ✕ counts in full in step 1, where everyone counts as one; mileage weighs only
+   what comes next, which of the remaining dates the group would rather have, so a voter who leaves
+   many dates open says more with each ○, and a date they give △ loses more, than one who shuts
+   many. The rule cannot tell a voter who really has few free days from one who only says so, so
+   the two steps are to be read together. Giving △ to every date but a favourite, to push it,
+   spends a third to a half of the mileage that would have pushed it: 37% with four dates, nearing
+   a half as they grow.
 3. **Fewer ✕ on a level score.** Of dates level on score, the one fewer cannot come to. Only the
    slack keeps dates more cannot come to, so without it, or below seven voters, this decides
    nothing. With it, a date one voter cannot come to and another they can, everyone else
@@ -456,6 +459,14 @@ npm test
   each ○. A false ✕ still counts against a date as a true one does, and is checked only by the
   name under the decision, by the results staying hidden until the close and, when its maker
   ticked it, by the slack: a date stays in the running against one more ✕ for every seven voters.
+- Dates have no head-to-head. Places avoid counting first places alone by looking for a Condorcet
+  winner, but a date ballot has only ○ △ ✕, so there are no pairwise contests to run, and the
+  preference score is a scoring rule: it can pick a date fewer voters gave ○ than another, in 0.9%
+  of 54,000 synthetic polls.
+- The slack cuts both ways. With it on, a false ✕ pays about half as often, but the date picked may
+  leave out one more voter for every seven than the best-attended date, and bullet voting and a
+  hidden ✕ pay a little more often. That is why it is off unless its maker ticks it, and is offered
+  only to groups of seven or more whose dates differ in who can come.
 - A voter can put the strongest rival of their favourite place last to bury it; with the results
   hidden until the close they cannot tell which one that is.
 - Borda points, which settle a circle or a draw between places, can shift when options much alike
